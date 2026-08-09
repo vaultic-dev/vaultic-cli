@@ -29,7 +29,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "tsx src/index.ts",
     "test": "vitest run",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "cli:publish": "node scripts/release.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-secrets-manager": "^3.700.0",
