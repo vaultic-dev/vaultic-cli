@@ -70,8 +70,9 @@ npm run typecheck
 ```
 
 Releasing (maintainers): `node scripts/release.mjs [patch|minor|major]` bumps the version,
-commits, tags, and pushes to `main`, which triggers `.github/workflows/publish.yml` to build,
-test, and publish to npm via OIDC trusted publishing.
+commits, tags, and pushes to `main`. That push runs the single pipeline in
+`.github/workflows/ci.yml` — typecheck/build/test on every push and PR, plus (only on this kind
+of push to `main`) a publish-to-npm step via OIDC trusted publishing.
 
 ## Links
 
