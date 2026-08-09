@@ -1,0 +1,46 @@
+import type { ServiceToken, ServiceTokenCreated } from "../shared/index.js";
+import { parseDurationMs } from "../shared/index.js";
+import { ApiClient } from "../lib/api.js";
+import { requireProjectConfig } from "../lib/project-config.js";
+import { workspaceBase } from "../lib/context.js";
+
+export async function tokensCreateCommand(name: string, opts: { env?: string; readOnly?: boolean; expires?: string }) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const expiresInDays = opts.expires ? parseExpiresDays(opts.expires) : undefined;
+  const token = await api.post<ServiceTokenCreated>(`${workspaceBase(cfg.workspace)}/tokens`, {
+    name,
+    projectSlug: cfg.project,
+    environmentSlug: opts.env,
+    access: opts.readOnly ? "read" : "write",
+    expiresInDays,
+  });
+  console.log(`Created token "${name}" (${token.access}):`);
+  console.log(token.token);
+  console.log("\nStore this now — it will not be shown again.");
+}
+
+export async function tokensListCommand() {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const tokens = await api.get<ServiceToken[]>(`${workspaceBase(cfg.workspace)}/tokens`);
+  for (const t of tokens) {
+    const status = t.revokedAt ? "revoked" : t.expiresAt && new Date(t.expiresAt) < new Date() ? "expired" : "active";
+    console.log(`${t.id}  ${t.name}  ${t.access}  ${status}`);
+  }
+}
+
+export async function tokensRevokeCommand(tokenId: string) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  await api.post(`${workspaceBase(cfg.workspace)}/tokens/${tokenId}/revoke`);
+  console.log(`Revoked token ${tokenId}`);
+}
+
+/** `--expires` accepts a bare number of days ("90", for backward compatibility) or any
+ *  `parseDurationMs`-style duration ("24h", "30d", ...); the latter is converted to days
+ *  since the API's `expiresInDays` field is day-granular. */
+function parseExpiresDays(expr: string): number {
+  if (/^\d+$/.test(expr)) return Number(expr);
+  return Math.max(1, Math.round(parseDurationMs(expr) / 86_400_000));
+}

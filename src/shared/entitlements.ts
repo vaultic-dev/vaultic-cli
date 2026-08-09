@@ -1,0 +1,120 @@
+import { z } from 'zod';
+
+// ---------- Plans & entitlements ----------
+//
+// Single source of truth for what each subscription tier allows. The server enforces these
+// numbers (packages/server/src/lib/plan.ts) and the web app renders them (pricing page, usage
+// meters in billing settings) — keeping both sides on this one table means marketing copy can
+// never drift from what the API actually enforces.
+//
+// Values mirror the Prisma `Plan` enum. FREE is the default for every new workspace and the
+// state a workspace returns to when a subscription lapses; TEAM is driven by the Stripe
+// subscription lifecycle (routes/stripe-webhook.ts). See docs/subscriptions-plan.md — a third
+// ENTERPRISE tier is explicitly out of scope for now.
+
+export const PlanIdSchema = z.enum(['FREE', 'TEAM']);
+export type PlanId = z.infer<typeof PlanIdSchema>;
+
+export interface PlanEntitlements {
+  /** FREE-workspace cap per owning user. `null` = unlimited. Only FREE workspaces count toward
+   *  it, so a paying customer is never blocked from creating another (FREE) workspace. */
+  maxOwnedWorkspaces: number | null;
+  maxProjectsPerWorkspace: number | null;
+  /** Human members only — service tokens (machine identities) are never counted or billed,
+   *  on any plan. */
+  maxMembersPerWorkspace: number | null;
+  /** Base environments (durable board columns) only — personal sandbox forks are unlimited on
+   *  every plan. */
+  maxEnvironmentsPerProject: number | null;
+  /** How long AuditLogEntry rows are kept by the retention job for workspaces on this plan. */
+  auditRetentionDays: number;
+  features: {
+    secretRotation: boolean;
+    changeRequests: boolean;
+    webhooks: boolean;
+    trustedIps: boolean;
+    shareLinks: boolean;
+    certificates: boolean;
+    /** SAML SSO ("Secure SSO" on the signup/login page) — gates *creating* a workspace's
+     *  SsoConnection. The public /sso/:slug/login + ACS endpoints aren't separately gated: a
+     *  workspace with no connection has nothing to log in through in the first place. */
+    sso: boolean;
+    /** Workload Identity Federation — gates creating/updating a WorkloadIdentityProvider and its
+     *  trust rules. `POST /auth/workload` isn't separately gated for the same reason the SSO
+     *  endpoints aren't: a workspace with no provider has nothing to exchange against. Static
+     *  `ServiceToken`s stay available on every plan — this is the keyless upgrade, not the only
+     *  way to authenticate a machine. */
+    workloadIdentity: boolean;
+    /** Access Review Campaigns (docs/features/access-review-campaigns.md) — gates creating a
+     *  campaign. Reading/deciding/exporting an already-created campaign is never gated (same
+     *  "downgrade never locks existing data" posture as every other entitlement here). */
+    accessReviews: boolean;
+    /** Policy-as-Code guardrails (docs/features/Implemented/policy-as-code.md) — gates creating
+     *  a Policy. A workspace that downgrades keeps enforcing its existing policies (same
+     *  "downgrade never locks existing data" posture as every other entitlement here); it just
+     *  can't add more. */
+    policies: boolean;
+  };
+}
+
+/** Monthly per-seat price of the TEAM plan — display only; billing truth lives in the Stripe
+ *  Price object (`STRIPE_PRICE_TEAM`). Keep in sync with whatever currency/amount that Price
+ *  actually uses (see `pnpm --filter @vaultic/server create-stripe-team-product`) — nothing
+ *  enforces the two stay matched. */
+export const TEAM_SEAT_PRICE = 6;
+export const TEAM_SEAT_CURRENCY = 'EUR';
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+};
+
+/** e.g. "€6/seat/mo" — the one place that turns the two constants above into display text, so
+ *  the pricing page and in-app upgrade prompts can't drift apart on formatting. */
+export function formatSeatPrice(): string {
+  const symbol =
+    CURRENCY_SYMBOLS[TEAM_SEAT_CURRENCY] ?? `${TEAM_SEAT_CURRENCY} `;
+  return `${symbol}${TEAM_SEAT_PRICE}/seat/mo`;
+}
+
+export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
+  FREE: {
+    maxOwnedWorkspaces: 2,
+    maxProjectsPerWorkspace: 3,
+    maxMembersPerWorkspace: 5,
+    maxEnvironmentsPerProject: 3,
+    auditRetentionDays: 30,
+    features: {
+      secretRotation: false,
+      changeRequests: false,
+      webhooks: false,
+      trustedIps: false,
+      shareLinks: false,
+      certificates: false,
+      sso: false,
+      workloadIdentity: false,
+      accessReviews: false,
+      policies: false,
+    },
+  },
+  TEAM: {
+    maxOwnedWorkspaces: null,
+    maxProjectsPerWorkspace: null,
+    maxMembersPerWorkspace: null,
+    maxEnvironmentsPerProject: null,
+    auditRetentionDays: 90,
+    features: {
+      secretRotation: true,
+      changeRequests: true,
+      webhooks: true,
+      trustedIps: true,
+      shareLinks: true,
+      certificates: true,
+      sso: true,
+      workloadIdentity: true,
+      accessReviews: true,
+      policies: true,
+    },
+  },
+};

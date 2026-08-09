@@ -1,0 +1,1178 @@
+#!/usr/bin/env node
+import { createRequire } from 'node:module';
+import { Command } from 'commander';
+import { initCommand } from './commands/init.js';
+import {
+  loginCommand,
+  logoutCommand,
+  whoamiCommand,
+  profileListCommand,
+  profileUseCommand,
+} from './commands/auth.js';
+import { runCommand, type RunOptions } from './commands/run.js';
+import { exportCommand } from './commands/export.js';
+import { importCommand, type ImportOptions } from './commands/import.js';
+import {
+  importSourceCommand,
+  isImportSourceKind,
+  type ImportSourceOptions,
+} from './commands/import-source.js';
+import { IMPORT_SOURCE_KINDS } from './shared/index.js';
+import { statusCommand } from './commands/status.js';
+import { DEFAULT_APPSETTINGS_DELIMITER } from './lib/formats.js';
+import { syncCommand } from './commands/sync.js';
+import {
+  agentCreateCommand,
+  agentListCommand,
+  agentDisableCommand,
+  agentSessionStartCommand,
+  agentSessionEndCommand,
+  agentSessionsListCommand,
+} from './commands/agents.js';
+import {
+  secretsListCommand,
+  secretsGetCommand,
+  secretsSetCommand,
+  secretsDeleteCommand,
+  secretsHistoryCommand,
+  secretsRollbackCommand,
+  secretsRenameCommand,
+  secretsOverrideSetCommand,
+  secretsOverrideClearCommand,
+  secretsRotateCommand,
+  rotationProvidersCommand,
+  secretsSubstituteCommand,
+  type SecretsSubstituteOptions,
+  secretsSearchByValueCommand,
+  secretsValidateCommand,
+  secretsNormalizeCommand,
+} from './commands/secrets.js';
+import {
+  envListCommand,
+  envCreateCommand,
+  envDuplicateCommand,
+  envDiffCommand,
+  envPromoteCommand,
+  envRmCommand,
+  envLockCommand,
+  envUnlockCommand,
+  envProposalsCommand,
+  envApproveCommand,
+  envRejectCommand,
+} from './commands/env.js';
+import {
+  tokensCreateCommand,
+  tokensListCommand,
+  tokensRevokeCommand,
+} from './commands/tokens.js';
+import {
+  accessReviewListCommand,
+  accessReviewCreateCommand,
+  accessReviewStartCommand,
+  accessReviewCompleteCommand,
+  accessReviewItemsCommand,
+  accessReviewCertifyCommand,
+  accessReviewRevokeCommand,
+  accessReviewExportCommand,
+} from './commands/access-review.js';
+import {
+  policyListCommand,
+  policyShowCommand,
+  policyTestCommand,
+  policyApplyCommand,
+  policyDeleteCommand,
+} from './commands/policy.js';
+import {
+  workloadLoginCommand,
+  workloadTestCommand,
+  workloadListCommand,
+  workloadCreateCommand,
+  workloadDeleteCommand,
+  workloadRulesListCommand,
+  workloadRulesAddCommand,
+  workloadRulesRemoveCommand,
+} from './commands/workload.js';
+import {
+  workspaceInviteCommand,
+  workspaceInvitesCommand,
+  workspaceRevokeInviteCommand,
+  workspaceMembersCommand,
+  workspaceSetRoleCommand,
+  workspaceRemoveMemberCommand,
+  workspaceAcceptInviteCommand,
+} from './commands/workspace.js';
+import {
+  accessGrantCommand,
+  accessListCommand,
+  accessRevokeCommand,
+} from './commands/access.js';
+import { shareCommand } from './commands/share.js';
+import {
+  webhooksCreateCommand,
+  webhooksListCommand,
+  webhooksDeleteCommand,
+  webhooksDeliveriesCommand,
+} from './commands/webhooks.js';
+import {
+  pushGithubCommand,
+  pushVercelCommand,
+  pushAwsSecretsManagerCommand,
+  pushAwsSsmCommand,
+  pushGcpCommand,
+  pushAzureKeyvaultCommand,
+} from './commands/push.js';
+import {
+  gitIntegrationSetupCommand,
+  gitIntegrationShowCommand,
+  gitIntegrationRemoveCommand,
+} from './commands/git-integration.js';
+import {
+  appsCreateCommand,
+  appsListCommand,
+  caInitCommand,
+  caListCommand,
+  caShowCommand,
+  certsAcmeFinalizeCommand,
+  certsAcmeListCommand,
+  certsAcmeShowCommand,
+  certsAcmeStartCommand,
+  certsFetchCommand,
+  certsGetCommand,
+  certsImportCommand,
+  certsIssueCommand,
+  certsListCommand,
+  certsRenewCommand,
+  certsRevokeCommand,
+  profilesCreateCommand,
+  profilesListCommand,
+} from './commands/certificates.js';
+import { ApiError } from './lib/api.js';
+import { checkForUpdates } from './lib/update-check.js';
+
+const pkg = createRequire(import.meta.url)('../package.json') as {
+  version: string;
+};
+
+const program = new Command();
+program.name('vaultic').description('Vaultic CLI').version(pkg.version);
+
+program
+  .command('init')
+  .description(
+    'Initialize this directory as a Vaultic project (writes .vaultic.yaml)'
+  )
+  .action(wrap(initCommand));
+
+program
+  .command('login')
+  .description(
+    'Log in via your browser (default), with email/password, or by pasting a token with --token'
+  )
+  .option(
+    '--token <token>',
+    'paste a session or service token instead of logging in interactively'
+  )
+  .option('--server <url>', 'Vaultic server URL')
+  .option('--email <email>', 'email (non-interactive; skips the browser flow)')
+  .option(
+    '--password <password>',
+    'password (non-interactive; skips the browser flow)'
+  )
+  .option(
+    '--no-browser',
+    'skip opening a browser; prompt for email/password instead'
+  )
+  .option(
+    '--profile <name>',
+    'save under a named profile (e.g. separate work/personal accounts) and switch to it'
+  )
+  .option(
+    '--workload',
+    "authenticate with the runtime's own OIDC identity (GitHub Actions, Kubernetes, GitLab CI) — no static token"
+  )
+  .option(
+    '--provider <slug>',
+    'workload identity provider to exchange against (with --workload; or set $VAULTIC_WORKLOAD_PROVIDER)'
+  )
+  .option('--workspace <slug>', 'workspace slug (with --workload, when addressing a provider by name)')
+  .option('--audience <aud>', 'audience to request from the runtime (with --workload; default "vaultic")')
+  .action(
+    wrap((opts: Parameters<typeof loginCommand>[0] & Parameters<typeof workloadLoginCommand>[0] & { workload?: boolean }) =>
+      // Split here rather than inside loginCommand: the two flows share only --server/--profile,
+      // and everything else (browser, email/password, token paste) is meaningless for a workload.
+      opts.workload ? workloadLoginCommand(opts) : loginCommand(opts)
+    )
+  );
+
+program
+  .command('logout')
+  .description('Clear stored credentials')
+  .option(
+    '--profile <name>',
+    'log out of a specific profile instead of the active one'
+  )
+  .action(wrap(logoutCommand));
+program
+  .command('whoami')
+  .description('Show the current logged-in user')
+  .option(
+    '--profile <name>',
+    'check a specific profile instead of the active one'
+  )
+  .action(wrap(whoamiCommand));
+
+const profile = program
+  .command('profile')
+  .description('Manage saved login profiles (multiple accounts/servers)');
+profile
+  .command('list')
+  .description('List saved profiles')
+  .action(wrap(profileListCommand));
+profile
+  .command('use')
+  .argument('<name>', 'profile name to switch to')
+  .description('Switch the active profile (no re-login needed)')
+  .action(wrap(profileUseCommand));
+
+program
+  .command('run')
+  .description('Inject secrets as env vars and run a command')
+  .option('-e, --env <environment>', 'environment to use')
+  .option(
+    '--watch',
+    'poll for secret changes and restart the subprocess when they change'
+  )
+  .option(
+    '--poll-interval <ms>',
+    'watch poll interval in milliseconds (default 2000)'
+  )
+  .option(
+    '-c, --command <command>',
+    'shell command string to run, supports chaining with &&, ||, ; (alternative to `-- <command>`)'
+  )
+  .allowUnknownOption()
+  .argument('[command...]', 'command to run, after --')
+  .action(
+    wrap((commandParts: string[], opts: RunOptions) =>
+      runCommand(commandParts, opts)
+    )
+  );
+
+program
+  .command('export')
+  .description('Generate a local secrets file from the server')
+  .option('-e, --env <environment>', 'environment to use')
+  .option('--format <format>', 'dotenv | json | yaml | shell | appsettings')
+  .option('--path <path>', 'output file path')
+  .option('--no-header', 'omit the generated-by header/checksum')
+  .option('--check', 'fail if the local file is stale vs the server (CI mode)')
+  .option(
+    '--section <path>',
+    'appsettings only: namespace exported secrets under one top-level key'
+  )
+  .option(
+    '--delimiter <sep>',
+    `appsettings only: section-separator for nested keys (default "${DEFAULT_APPSETTINGS_DELIMITER}")`
+  )
+  .action(wrap(exportCommand));
+
+program
+  .command('import')
+  .description(
+    'Import an existing .env/JSON/appsettings.json file, or migrate in from another secrets manager ' +
+      `(${IMPORT_SOURCE_KINDS.join(', ')})`
+  )
+  .argument('<file-or-source>', 'path to a file, or a source name (see description)')
+  .option('-e, --env <environment>', 'environment to import into (file import), or force every location into this environment (source import)')
+  .option('--prefix <prefix>', 'prefix to prepend to every imported key')
+  .option('--dry-run', 'file import only: show what would be created/changed without writing')
+  .option(
+    '--format <format>',
+    'file import only: dotenv | json | appsettings (default: inferred from filename)'
+  )
+  .option('--from-json', 'deprecated, use --format json')
+  .option('--overwrite', 'overwrite existing keys instead of skipping them')
+  .option(
+    '--section <path>',
+    'appsettings only: read secrets from under this top-level key'
+  )
+  .option(
+    '--delimiter <sep>',
+    `appsettings only: section-separator for nested keys (default "${DEFAULT_APPSETTINGS_DELIMITER}")`
+  )
+  // ---- source-import only (vaultic import <source>) ----
+  .option('--workspace <slug>', 'source import: workspace to import into (defaults to .vaultic.yaml)')
+  .option('--apply', 'source import: actually write (default is a dry run)')
+  .option('--map <file>', 'source import: JSON file of explicit "path/segments": {project,environment} overrides')
+  .option('--project <slug>', 'source import: force every discovered location into this Vaultic project')
+  .option('--strip-prefix <prefix>', 'source import: strip this prefix off every source key before renaming')
+  .option('--json', 'source import: machine-readable plan/result output')
+  .option('--concurrency <n>', 'source import: bounded parallel fetch (default 4)')
+  .option('--vault-mount <mount>', 'vault only: the KV mount, e.g. "secret"')
+  .option('--vault-path <path>', 'vault only: path prefix within the mount to scan')
+  .option('--kv-version <1|2>', 'vault only: KV engine version (required, not auto-detected)')
+  .option('--ssm-path <path>', 'aws-ssm only: root path to scan (default "/")')
+  .option('--region <region>', 'aws-secrets-manager/aws-ssm only: AWS region')
+  .option('--gcp-project <id>', 'gcp only: the GCP project ID to scan')
+  .option('--vault <name-or-url>', 'azure-keyvault only: vault name or full vault URL')
+  .option('--dir <path>', 'env-files only: directory to scan for .env.* files (default "./env")')
+  .action(
+    wrap((fileOrSource: string, opts: ImportOptions & ImportSourceOptions) =>
+      isImportSourceKind(fileOrSource) ? importSourceCommand(fileOrSource, opts) : importCommand(fileOrSource, opts)
+    )
+  );
+
+program
+  .command('status')
+  .description('Compare local secrets file vs the server')
+  .option('-e, --env <environment>')
+  .action(wrap(statusCommand));
+program
+  .command('sync')
+  .description(
+    'Pull server -> regenerate local secrets file (runs post_sync hook)'
+  )
+  .option('-e, --env <environment>')
+  .action(wrap(syncCommand));
+
+const secrets = program.command('secrets').description('Manage secrets');
+secrets
+  .command('list')
+  .option('-e, --env <environment>')
+  .option('--reveal', 'show real values instead of masked')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsListCommand));
+secrets
+  .command('get')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .option('--reveal', 'show the real value instead of masked')
+  .option('--json', 'machine-readable output')
+  .option(
+    '--previous',
+    "fetch the pre-rotation value instead of the current one (see 'secrets rotate')"
+  )
+  .action(wrap(secretsGetCommand));
+secrets
+  .command('set')
+  .argument('<key>')
+  .argument(
+    '[value]',
+    "value, or '-' to read from stdin; omit entirely to prompt interactively in a TTY, read " +
+      'piped stdin in a non-TTY, or (with --expires-*/--remind-every) update metadata only'
+  )
+  .option('-e, --env <environment>')
+  .option('--from-file <path>', 'read the value from a file')
+  .option(
+    '--expires-in <duration>',
+    'set an expiry relative to now, e.g. "90d", "12h"'
+  )
+  .option(
+    '--expires-at <date>',
+    'set an absolute expiry date (ISO or any Date-parseable string)'
+  )
+  .option(
+    '--remind-every <duration>',
+    'set a rotation-reminder cadence, e.g. "30d"'
+  )
+  .option('--clear-expiry', "remove this secret's expiry date")
+  .option('--clear-remind', "remove this secret's rotation reminder")
+  .option(
+    '--visibility <tier>',
+    'masked (default) | unmasked (always shown, no reveal) | restricted (never revealable by a ' +
+      'logged-in session — only service tokens; see docs/features/secret-visibility.md)'
+  )
+  .option(
+    '--type <type>',
+    'content validator type (e.g. string, url, database-url, json, jwt, pem-certificate, ' +
+      'pem-private-key, ssh-private-key, email, integer, boolean, uuid, hex) — see ' +
+      'docs/features/secret-value-validators.md'
+  )
+  .option('--enforce', 'block writes that fail this type\'s validation instead of only warning')
+  .option('--clear-type', 'reset the type back to string (no content validation)')
+  .action(wrap(secretsSetCommand));
+secrets
+  .command('delete')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .action(wrap(secretsDeleteCommand));
+secrets
+  .command('history')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .option('--reveal')
+  .action(wrap(secretsHistoryCommand));
+secrets
+  .command('rollback')
+  .argument('<key>')
+  .requiredOption('--version <version>')
+  .option('-e, --env <environment>')
+  .action(wrap(secretsRollbackCommand));
+secrets
+  .command('rename')
+  .argument('<oldKey>')
+  .argument('<newKey>')
+  .option('-e, --env <environment>')
+  .action(wrap(secretsRenameCommand));
+secrets
+  .command('rotate')
+  .description(
+    "Set a new value, keeping the old one fetchable via 'secrets get KEY --previous'"
+  )
+  .argument('<key>')
+  .argument(
+    '[value]',
+    "new value, or '-' to read from stdin (omit entirely when using --provider)"
+  )
+  .option('-e, --env <environment>')
+  .option('--from-file <path>', 'read the new value from a file')
+  .option(
+    '--grace <duration>',
+    'how long the previous value stays fetchable, e.g. "1h", "30m" (omit for no limit)'
+  )
+  .option(
+    '--provider <name>',
+    'have a rotation plugin compute the new value (see `rotation-providers`)'
+  )
+  .option(
+    '--role <role>',
+    '[postgres/mysql/redis] role/user to rotate (defaults to the connection string\'s user)'
+  )
+  .option(
+    '--admin-conn-string <url>',
+    '[postgres/mysql/redis] connect with different credentials than the value being rotated'
+  )
+  .option(
+    '--new-password <password>',
+    '[postgres/mysql/redis] use this password instead of a random one'
+  )
+  .option(
+    '--option <key=value>',
+    'extra provider-specific option (repeatable), e.g. --option host=% or --option endpoint=https://...',
+    (val: string, prev: Record<string, string>) => {
+      const idx = val.indexOf('=');
+      if (idx === -1) throw new Error(`--option expects key=value, got "${val}"`);
+      prev[val.slice(0, idx)] = val.slice(idx + 1);
+      return prev;
+    },
+    {} as Record<string, string>
+  )
+  .action(wrap(secretsRotateCommand));
+
+program
+  .command('rotation-providers')
+  .description('List available `secrets rotate --provider` plugins')
+  .action(wrap(rotationProvidersCommand));
+
+const override = secrets
+  .command('override')
+  .description('Manage your personal, server-side value overrides');
+override
+  .command('set')
+  .argument('<key>')
+  .argument('[value]', "value, or '-' to read from stdin")
+  .option('-e, --env <environment>')
+  .option('--from-file <path>', 'read the value from a file')
+  .action(wrap(secretsOverrideSetCommand));
+override
+  .command('clear')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .action(wrap(secretsOverrideClearCommand));
+
+secrets
+  .command('substitute')
+  .description(
+    'Render a template file (or stdin), substituting {{.SECRET_NAME}} placeholders with secret values'
+  )
+  .argument('[template]', 'template file path; omit to read from stdin')
+  .option('-e, --env <environment>', 'environment to use')
+  .option(
+    '-o, --output <path>',
+    'write rendered output to a file instead of stdout'
+  )
+  .action(
+    wrap((template: string | undefined, opts: SecretsSubstituteOptions) =>
+      secretsSubstituteCommand(template, opts)
+    )
+  );
+secrets
+  .command('search-by-value')
+  .description(
+    'Find which secrets in this workspace (any project/environment) currently hold an exact value'
+  )
+  .argument('[value]', "value to search for, or '-' to read from stdin")
+  .option('--from-file <path>', 'read the value to search for from a file')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsSearchByValueCommand));
+secrets
+  .command('validate')
+  .description(
+    'Report content-validation issues for every secret in an environment against its own declared ' +
+      'type — see docs/features/secret-value-validators.md. The adoption entry point: run it ' +
+      'against an existing environment to find trailing-whitespace/test-key-in-prod problems ' +
+      'already sitting there.'
+  )
+  .option('-e, --env <environment>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsValidateCommand));
+secrets
+  .command('normalize')
+  .description("Apply a safe auto-fix to a secret's value and write a new version")
+  .argument('<key>')
+  .requiredOption('--fix <kind>', 'trim | normalize_newlines | strip_bom')
+  .option('-e, --env <environment>')
+  .action(wrap((key: string, opts: { env?: string; fix: string }) => secretsNormalizeCommand(key, opts)));
+
+const env = program.command('env').description('Manage environments');
+env.command('list').action(wrap(envListCommand));
+env
+  .command('create')
+  .argument('<slug>')
+  .option(
+    '--inherits <environment>',
+    'inherit unset keys from this environment'
+  )
+  .option(
+    '--ephemeral',
+    'flag as an ephemeral/preview environment (needs --ttl-days or --expires-at)'
+  )
+  .option('--ttl-days <days>', 'auto-expire this many days from now')
+  .option('--expires-at <iso>', 'auto-expire at this exact ISO timestamp')
+  .action(wrap(envCreateCommand));
+env
+  .command('duplicate')
+  .argument('<source>')
+  .argument('<target>')
+  .option('--keys-only', 'copy keys only, values left blank')
+  .option('--link', 'link mode: inherit from source instead of copying values')
+  .action(wrap(envDuplicateCommand));
+env
+  .command('diff')
+  .argument('<from>')
+  .argument('<to>')
+  .option('--reveal')
+  .action(wrap(envDiffCommand));
+env
+  .command('promote')
+  .argument('<from>')
+  .argument('<to>')
+  .option('--yes', 'skip the confirmation prompt')
+  .action(wrap(envPromoteCommand));
+env
+  .command('rm')
+  .argument('<slug>')
+  .description(
+    "Delete a sandbox environment (base environments and environments with children can't be deleted)"
+  )
+  .option('--yes', 'skip the confirmation prompt')
+  .action(wrap(envRmCommand));
+env.command('lock').argument('<slug>').action(wrap(envLockCommand));
+env.command('unlock').argument('<slug>').action(wrap(envUnlockCommand));
+env
+  .command('proposals')
+  .argument('<slug>')
+  .option('--status <status>', 'pending | approved | rejected', 'pending')
+  .action(wrap(envProposalsCommand));
+env
+  .command('approve')
+  .argument('<slug>')
+  .argument('<proposalId>')
+  .action(wrap(envApproveCommand));
+env
+  .command('reject')
+  .argument('<slug>')
+  .argument('<proposalId>')
+  .action(wrap(envRejectCommand));
+
+const workspace = program
+  .command('workspace')
+  .description('Manage workspace members and invites');
+workspace
+  .command('invite')
+  .argument('<email>')
+  .option(
+    '-r, --role <role>',
+    '"admin" | "developer" | "read-only"',
+    'developer'
+  )
+  .action(
+    wrap(
+      (email: string, opts: { role?: 'admin' | 'developer' | 'read-only' }) =>
+        workspaceInviteCommand(email, opts)
+    )
+  );
+workspace
+  .command('invites')
+  .description('List pending invites')
+  .action(wrap(workspaceInvitesCommand));
+workspace
+  .command('revoke-invite')
+  .argument('<inviteId>')
+  .action(wrap(workspaceRevokeInviteCommand));
+workspace
+  .command('members')
+  .description('List workspace members')
+  .action(wrap(workspaceMembersCommand));
+workspace
+  .command('set-role')
+  .argument('<email>')
+  .argument('<role>', '"owner" | "admin" | "developer" | "read-only"')
+  .action(
+    wrap((email: string, role: 'owner' | 'admin' | 'developer' | 'read-only') =>
+      workspaceSetRoleCommand(email, role)
+    )
+  );
+workspace
+  .command('remove-member')
+  .argument('<email>')
+  .action(wrap(workspaceRemoveMemberCommand));
+workspace
+  .command('accept-invite')
+  .argument('<token>')
+  .description('Redeem an invite link as the currently logged-in user')
+  .action(wrap(workspaceAcceptInviteCommand));
+
+const access = program
+  .command('access')
+  .description(
+    'Manage per-project/per-environment access grants for the current project'
+  );
+access
+  .command('grant')
+  .argument('<email>')
+  .option('-r, --role <role>', '"developer" | "read-only"', 'developer')
+  .option(
+    '-e, --env <environment>',
+    'scope the grant to a single environment (default: whole project)'
+  )
+  .action(
+    wrap(
+      (
+        email: string,
+        opts: { role?: 'developer' | 'read-only'; env?: string }
+      ) => accessGrantCommand(email, opts)
+    )
+  );
+access
+  .command('list')
+  .description('List access grants for the current project')
+  .action(wrap(accessListCommand));
+access
+  .command('revoke')
+  .argument('<grantId>')
+  .action(wrap(accessRevokeCommand));
+
+const tokens = program.command('tokens').description('Manage service tokens');
+tokens
+  .command('create')
+  .argument('<name>')
+  .option('-e, --env <environment>', 'scope to a single environment')
+  .option('--read-only', 'read-only token (default is read/write)')
+  .option('--expires <days>', 'e.g. "90d"')
+  .action(wrap(tokensCreateCommand));
+tokens.command('list').action(wrap(tokensListCommand));
+tokens
+  .command('revoke')
+  .argument('<tokenId>')
+  .action(wrap(tokensRevokeCommand));
+
+const agent = program
+  .command('agent')
+  .description('Manage registered agent identities and their sessions (docs/features/agent-credential-brokering.md)');
+agent
+  .command('create')
+  .argument('<name>')
+  .requiredOption('--owner <email>', 'the human accountable for this agent')
+  .option('-p, --project <slug>', 'scope to a single project')
+  .option('-e, --env <environment>', 'scope to a single environment (requires --project)')
+  .option('--write', 'write access (default is read-only)')
+  .option('--keys <patterns...>', 'key allowlist globs, e.g. DEPLOY_*')
+  .option('--max-session <duration>', 'ceiling on a session\'s duration, e.g. "30m" (default 1h)')
+  .option('--max-actions <n>', 'ceiling on a session\'s action count (default 500)')
+  .option('--require-approval', 'not yet supported — reserved for a later release')
+  .action(wrap(agentCreateCommand));
+agent.command('list').action(wrap(agentListCommand));
+agent
+  .command('disable')
+  .argument('<name>')
+  .description('Disable an agent — immediately invalidates its active sessions')
+  .action(wrap(agentDisableCommand));
+agent
+  .command('sessions')
+  .argument('<name>')
+  .description('List an agent\'s sessions (active and recent history)')
+  .action(wrap(agentSessionsListCommand));
+const agentSession = agent.command('session').description('Start or end an agent session');
+agentSession
+  .command('start')
+  .argument('<agent>')
+  .option('--purpose <text>', 'shown in the sessions panel')
+  .option('--duration <duration>', 'e.g. "15m" — clamped to the agent\'s configured ceiling')
+  .option('-p, --project <slug>', 'narrow the agent\'s standing scope for this session')
+  .option('-e, --env <environment>', 'narrow the agent\'s standing scope for this session')
+  .option('--keys <patterns...>', 'narrow the agent\'s key allowlist for this session')
+  .action(wrap(agentSessionStartCommand));
+agentSession
+  .command('end')
+  .argument('<agent>')
+  .argument('<sessionId>')
+  .action(wrap(agentSessionEndCommand));
+
+const accessReview = program
+  .command('access-review')
+  .description('Manage access review campaigns (docs/features/access-review-campaigns.md)');
+accessReview.command('list').description('List campaigns').action(wrap(accessReviewListCommand));
+accessReview
+  .command('create')
+  .description('Create a new DRAFT campaign')
+  .requiredOption('--name <name>', 'e.g. "Q3 2026"')
+  .option('--project <slug>', 'narrow to a project (repeatable; omit for the whole workspace)', (val, prev: string[]) => [...prev, val], [])
+  .option('--due <date>', 'ISO date, e.g. 2026-09-30')
+  .option('--recurrence <recurrence>', '"quarterly" or "annually" — recreates the campaign automatically once it completes')
+  .action(wrap((opts: { name: string; project: string[]; due?: string; recurrence?: 'quarterly' | 'annually' }) =>
+    accessReviewCreateCommand({ name: opts.name, project: opts.project, due: opts.due, recurrence: opts.recurrence })
+  ));
+accessReview
+  .command('start')
+  .argument('<campaignId>')
+  .description('Start a DRAFT campaign — notifies every assigned reviewer')
+  .action(wrap(accessReviewStartCommand));
+accessReview
+  .command('complete')
+  .argument('<campaignId>')
+  .description('Force-complete an ACTIVE campaign; items still PENDING stay PENDING in the record')
+  .action(wrap(accessReviewCompleteCommand));
+accessReview
+  .command('items')
+  .argument('<campaignId>')
+  .option('--mine', 'only items assigned to you')
+  .action(wrap((campaignId: string, opts: { mine?: boolean }) => accessReviewItemsCommand(campaignId, opts)));
+accessReview
+  .command('certify')
+  .argument('<campaignId>')
+  .argument('<itemId>')
+  .option('--note <note>')
+  .action(wrap((campaignId: string, itemId: string, opts: { note?: string }) =>
+    accessReviewCertifyCommand(campaignId, itemId, opts)
+  ));
+accessReview
+  .command('revoke')
+  .argument('<campaignId>')
+  .argument('<itemId>')
+  .option('--note <note>')
+  .action(wrap((campaignId: string, itemId: string, opts: { note?: string }) =>
+    accessReviewRevokeCommand(campaignId, itemId, opts)
+  ));
+accessReview
+  .command('export')
+  .argument('<campaignId>')
+  .option('--format <format>', '"csv" or "json"', 'csv')
+  .action(wrap((campaignId: string, opts: { format?: 'csv' | 'json' }) =>
+    accessReviewExportCommand(campaignId, opts)
+  ));
+
+const policy = program
+  .command('policy')
+  .description('Manage Policy-as-Code guardrails (docs/features/Implemented/policy-as-code.md)');
+policy.command('list').description('List policies').action(wrap(policyListCommand));
+policy
+  .command('show')
+  .argument('<idOrName>')
+  .description('Show one policy as YAML')
+  .action(wrap(policyShowCommand));
+policy
+  .command('test')
+  .description('Report every current violation of the workspace\'s enabled policies')
+  .option('--policy <file>', 'dry-run a not-yet-created policy file instead')
+  .option('--project <slug>', 'scope override for --policy (falls back to the file\'s own projectSlug)')
+  .option('--environment <slug>', 'scope override for --policy (falls back to the file\'s own environmentSlug)')
+  .action(wrap((opts: { policy?: string; project?: string; environment?: string }) => policyTestCommand(opts)));
+policy
+  .command('apply')
+  .argument('<file>', 'YAML file with a top-level "policies:" list')
+  .description('Reconcile a declarative policy set — plan, confirm, apply (like `vaultic push`)')
+  .option('-y, --yes', 'skip the confirmation prompt')
+  .action(wrap((file: string, opts: { yes?: boolean }) => policyApplyCommand(file, opts)));
+policy
+  .command('delete')
+  .argument('<idOrName>')
+  .description('Delete a policy')
+  .action(wrap(policyDeleteCommand));
+
+// `wi` alias because the full name is a mouthful to type in a terminal but the wrong thing to
+// abbreviate in docs.
+const workload = program
+  .command('workload-identity')
+  .alias('wi')
+  .description(
+    'Federate a CI/runtime OIDC identity instead of a static token (GitHub Actions, Kubernetes, GitLab CI)'
+  );
+workload
+  .command('list')
+  .description('List this workspace\'s workload identity providers')
+  .option('--json', 'machine-readable output')
+  .action(wrap(workloadListCommand));
+workload
+  .command('create')
+  .argument('<name>')
+  .option(
+    '--kind <kind>',
+    'github-actions | kubernetes | gitlab-ci | generic-oidc (default: github-actions)'
+  )
+  .option('--issuer <url>', 'OIDC issuer URL (required unless the kind has a fixed issuer)')
+  .option('--audience <aud>', 'required `aud` claim (default "vaultic")')
+  .option('--jwks-uri <url>', 'explicit JWKS endpoint (default: discover from the issuer)')
+  .option(
+    '--jwks-file <path>',
+    "paste the issuer's JWKS inline, for clusters whose discovery endpoint the server can't reach"
+  )
+  .action(wrap(workloadCreateCommand));
+workload
+  .command('delete')
+  .argument('<provider>', 'provider slug, id, or name')
+  .action(wrap(workloadDeleteCommand));
+workload
+  .command('test')
+  .description(
+    'Report which trust rule the ambient OIDC token would match, minting nothing (exits non-zero on no match)'
+  )
+  .option('--provider <slug>')
+  .option('--workspace <slug>')
+  .option('--audience <aud>')
+  .option('--server <url>')
+  .option('--token <file>', 'read the OIDC token from a file ("-" for stdin) instead of detecting it')
+  .option('--json', 'machine-readable output')
+  .action(wrap(workloadTestCommand));
+
+const workloadRules = workload
+  .command('rules')
+  .description('Manage a provider\'s trust rules (evaluated in creation order; first match wins)');
+workloadRules
+  .command('list', { isDefault: true })
+  .argument('<provider>', 'provider slug, id, or name')
+  .option('--json', 'machine-readable output')
+  .action(wrap(workloadRulesListCommand));
+workloadRules
+  .command('add')
+  .argument('<provider>', 'provider slug, id, or name')
+  .argument('<name>')
+  .option(
+    '--claim <predicate...>',
+    'claim predicate: "repository=acme/api" (exact), "ref~=refs/heads/*" (glob), "ref@=a,b" (one of)'
+  )
+  .option('-p, --project <slug>', 'scope to a project (defaults to this directory\'s project)')
+  .option('-e, --env <environment>', 'scope to a single environment')
+  .option('--read-only', 'read-only (default is read/write)')
+  .option('--ttl <duration>', 'lifetime of minted tokens, e.g. "900", "15m", "1h" (default 15m)')
+  .action(wrap(workloadRulesAddCommand));
+workloadRules
+  .command('remove')
+  .argument('<provider>', 'provider slug, id, or name')
+  .argument('<rule>', 'rule name or id')
+  .action(wrap(workloadRulesRemoveCommand));
+
+const ca = program
+  .command('ca')
+  .description("Manage the workspace's internal certificate authorities");
+ca.command('init')
+  .option('--name <name>', 'CA name (defaults to "internal-ca")')
+  .option('--key-type <type>', 'ec-p256 | ec-p384 | rsa-2048 | rsa-4096')
+  .action(wrap(caInitCommand));
+ca.command('list')
+  .option('--json', 'machine-readable output')
+  .action(wrap(caListCommand));
+ca.command('show')
+  .argument('<name>')
+  .option('--out <path>', 'write the public CA chain to a PEM file')
+  .action(wrap(caShowCommand));
+
+const apps = program
+  .command('apps')
+  .description('Manage Certificate Manager applications (service/workload groupings)');
+apps
+  .command('create')
+  .argument('<slug>')
+  .option('--name <name>', 'display name (defaults to the slug)')
+  .option('--description <text>')
+  .action(wrap(appsCreateCommand));
+apps
+  .command('list')
+  .option('--json', 'machine-readable output')
+  .action(wrap(appsListCommand));
+
+const profiles = program
+  .command('profiles')
+  .description('Manage certificate issuance profiles (CA + policy defaults)');
+profiles
+  .command('create')
+  .argument('<name>')
+  .requiredOption('--ca <name>', 'certificate authority to issue from')
+  .option(
+    '--purpose <purpose>',
+    'tls-server | mtls-client | code-signing | device-identity',
+    'tls-server'
+  )
+  .option('--key-type <type>', 'ec-p256 | ec-p384 | rsa-2048 | rsa-4096', 'ec-p256')
+  .option('--days <days>', 'default validity window in days', '90')
+  .option('--renew-before-days <days>', 'default auto-renew threshold in days', '30')
+  .option('--auto-renew', 'auto-renew by default for certificates issued from this profile')
+  .action(wrap(profilesCreateCommand));
+profiles
+  .command('list')
+  .option('--json', 'machine-readable output')
+  .action(wrap(profilesListCommand));
+
+const certs = program.command('certs').description('Manage X.509 certificates');
+certs
+  .command('issue')
+  .argument('<commonName>')
+  .requiredOption('--app <application>', 'application to issue the certificate into')
+  .requiredOption('--profile <profile>', 'certificate profile to issue from')
+  .option('--san <name...>', 'DNS or IP subject alternative name')
+  .option('--days <days>', 'validity window in days (overrides the profile default)')
+  .option('--key-type <type>', 'ec-p256 | ec-p384 | rsa-2048 | rsa-4096 (overrides the profile default)')
+  .option(
+    '--purpose <purpose>',
+    'tls-server | mtls-client | code-signing | device-identity (overrides the profile default)'
+  )
+  .option('--auto-renew', 'renew automatically before expiry (overrides the profile default)')
+  .option('--renew-before-days <days>', 'auto-renew threshold in days (overrides the profile default)')
+  .action(wrap(certsIssueCommand));
+certs
+  .command('import')
+  .argument('<commonName>')
+  .requiredOption('--app <application>', 'application to import the certificate into')
+  .requiredOption('--cert <path>', 'leaf certificate PEM')
+  .option('--key <path>', 'private key PEM (omit for a public-only import)')
+  .option('--chain <path>', 'issuer chain PEM')
+  .option('--san <name...>', 'DNS or IP subject alternative name')
+  .option(
+    '--purpose <purpose>',
+    'tls-server | mtls-client | code-signing | device-identity',
+    'tls-server'
+  )
+  .action(wrap(certsImportCommand));
+certs
+  .command('list')
+  .requiredOption('--app <application>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(certsListCommand));
+certs
+  .command('get')
+  .argument('<commonName>')
+  .requiredOption('--app <application>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(certsGetCommand));
+certs
+  .command('fetch')
+  .argument('<commonName>')
+  .requiredOption('--app <application>')
+  .option(
+    '--out <dir>',
+    'write cert.pem, chain.pem, and key.pem to a directory'
+  )
+  .option('--json', 'machine-readable output')
+  .action(wrap(certsFetchCommand));
+certs
+  .command('renew')
+  .argument('<commonName>')
+  .requiredOption('--app <application>')
+  .option('--days <days>', 'new validity window in days', '90')
+  .option(
+    '--grace-days <days>',
+    'how long the previous version remains acceptable'
+  )
+  .action(wrap(certsRenewCommand));
+certs
+  .command('revoke')
+  .argument('<commonName>')
+  .requiredOption('--app <application>')
+  .option('--reason <reason>', 'revocation reason')
+  .action(wrap(certsRevokeCommand));
+const certsAcme = certs
+  .command('acme')
+  .description('Issue public TLS certificates with ACME DNS-01 validation');
+certsAcme
+  .command('start')
+  .argument('<commonName>')
+  .requiredOption('--app <application>')
+  .requiredOption('--email <email>', 'ACME account contact email')
+  .option('--san <name...>', 'DNS subject alternative name')
+  .option(
+    '--key-type <type>',
+    'ec-p256 | ec-p384 | rsa-2048 | rsa-4096',
+    'ec-p256'
+  )
+  .option(
+    '--directory-url <url>',
+    "ACME directory URL (defaults to server ACME_DIRECTORY_URL or Let's Encrypt staging)"
+  )
+  .option('--json', 'machine-readable output')
+  .action(wrap(certsAcmeStartCommand));
+certsAcme
+  .command('list')
+  .requiredOption('--app <application>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(certsAcmeListCommand));
+certsAcme
+  .command('show')
+  .argument('<orderId>')
+  .requiredOption('--app <application>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(certsAcmeShowCommand));
+certsAcme
+  .command('finalize')
+  .argument('<orderId>')
+  .requiredOption('--app <application>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(certsAcmeFinalizeCommand));
+
+program
+  .command('share')
+  .description(
+    "Generate a one-time/limited-view link to one or more secrets' current values"
+  )
+  .argument('<keys...>', 'one or more secret keys, e.g. DATABASE_URL STRIPE_SECRET_KEY (max 25)')
+  .option('-e, --env <environment>')
+  .option('--expires <duration>', 'e.g. "1h", "30m", "2d"')
+  .option('--max-views <n>', 'number of times the link can be viewed')
+  .action(wrap(shareCommand));
+
+const webhooks = program
+  .command('webhooks')
+  .description('Manage workspace webhook subscriptions');
+webhooks
+  .command('create')
+  .argument('<url>')
+  .requiredOption(
+    '--events <events>',
+    'comma-separated event names (e.g. secret.created,secret.updated)'
+  )
+  .option(
+    '--slack',
+    'format deliveries as a Slack message instead of signed JSON'
+  )
+  .action(wrap(webhooksCreateCommand));
+webhooks.command('list').action(wrap(webhooksListCommand));
+webhooks.command('delete').argument('<id>').action(wrap(webhooksDeleteCommand));
+webhooks
+  .command('deliveries')
+  .argument('<id>')
+  .action(wrap(webhooksDeliveriesCommand));
+
+const push = program
+  .command('push')
+  .description("Sync an environment's secrets outward to a third-party target");
+push
+  .command('github')
+  .description('Push to GitHub Actions repo (or repo-environment) secrets')
+  .option('-e, --env <environment>')
+  .requiredOption('--owner <owner>', 'GitHub org/user')
+  .requiredOption('--repo <repo>', 'GitHub repo name')
+  .option(
+    '-ge, --gh-environment <name>',
+    "push to a GitHub *Environment*'s secrets instead of repo-level"
+  )
+  .option('--token <token>', 'GitHub PAT (defaults to $GITHUB_TOKEN)')
+  .action(wrap(pushGithubCommand));
+push
+  .command('vercel')
+  .description("Push to a Vercel project's environment variables")
+  .option('-e, --env <environment>')
+  .requiredOption('--project <projectId>', 'Vercel project ID')
+  .option('--team <teamId>', 'Vercel team ID, for team-owned projects')
+  .option(
+    '--target <target>',
+    'Vercel target: "production" | "preview" | "development"'
+  )
+  .option('--token <token>', 'Vercel token (defaults to $VERCEL_TOKEN)')
+  .action(wrap(pushVercelCommand));
+push
+  .command('aws-secrets-manager')
+  .description('Push to AWS Secrets Manager (auth via the AWS SDK default credential chain)')
+  .option('-e, --env <environment>')
+  .option('--prefix <prefix>', 'prepended to every secret name, e.g. "myapp/"')
+  .option('--region <region>', 'AWS region (defaults to the SDK default chain)')
+  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .action(wrap(pushAwsSecretsManagerCommand));
+push
+  .command('aws-ssm')
+  .description('Push to AWS SSM Parameter Store (auth via the AWS SDK default credential chain)')
+  .option('-e, --env <environment>')
+  .requiredOption('--path <path>', 'Parameter Store path, e.g. "/myapp/prod/"')
+  .option('--region <region>', 'AWS region (defaults to the SDK default chain)')
+  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .action(wrap(pushAwsSsmCommand));
+push
+  .command('gcp')
+  .description('Push to GCP Secret Manager (auth via Application Default Credentials)')
+  .option('-e, --env <environment>')
+  .requiredOption('--project <project>', 'GCP project ID')
+  .option('--prefix <prefix>', 'prepended to every secret ID, e.g. "myapp-"')
+  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .action(wrap(pushGcpCommand));
+push
+  .command('azure-keyvault')
+  .description('Push to Azure Key Vault (auth via DefaultAzureCredential)')
+  .option('-e, --env <environment>')
+  .requiredOption('--vault <vault>', 'vault name or full vault URL')
+  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .action(wrap(pushAzureKeyvaultCommand));
+
+const gitIntegration = program
+  .command('git-integration')
+  .description(
+    'Configure the inbound Git webhook that spawns/tears down ephemeral preview environments'
+  );
+gitIntegration
+  .command('setup')
+  .description(
+    "Configure (or reconfigure) this project's Git integration; prints the webhook URL + secret to set on GitHub"
+  )
+  .requiredOption('--owner <owner>', 'GitHub org/user')
+  .requiredOption('--repo <repo>', 'GitHub repo name')
+  .option(
+    '--branch-pattern <pattern>',
+    'glob with one "*", e.g. "preview/*" (default)'
+  )
+  .option(
+    '--template <environment>',
+    'environment new preview environments inherit unset keys from'
+  )
+  .option(
+    '--ttl-days <days>',
+    'days a preview environment lives before auto-expiring (default 7)'
+  )
+  .action(wrap(gitIntegrationSetupCommand));
+gitIntegration
+  .command('show')
+  .description('Show the current Git integration config')
+  .action(wrap(gitIntegrationShowCommand));
+gitIntegration
+  .command('remove')
+  .description('Remove the Git integration')
+  .action(wrap(gitIntegrationRemoveCommand));
+
+function wrap<A extends unknown[]>(fn: (...args: A) => Promise<void> | void) {
+  return async (...args: A) => {
+    try {
+      await fn(...args);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const suggestion = err.details?.suggestion;
+        console.error(`Error: ${err.message}`);
+        if (typeof suggestion === 'string')
+          console.error(`  suggestion: ${suggestion}`);
+        process.exit(err.status === 401 ? 2 : 1);
+      }
+      console.error(
+        err instanceof Error ? `Error: ${err.message}` : String(err)
+      );
+      process.exit(1);
+    }
+  };
+}
+
+await checkForUpdates(pkg.version);
+await program.parseAsync(process.argv);

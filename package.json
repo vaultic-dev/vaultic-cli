@@ -1,0 +1,56 @@
+{
+  "name": "@vaultic-dev/cli",
+  "version": "0.1.11",
+  "type": "module",
+  "description": "Command-line client for Vaultic — encrypted, versioned secrets management with environment inheritance, rotation, and audit logging.",
+  "license": "Apache-2.0",
+  "bin": {
+    "vaultic": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vaultic-dev/vaultic-cli.git"
+  },
+  "homepage": "https://github.com/vaultic-dev/vaultic-cli#readme",
+  "bugs": {
+    "url": "https://github.com/vaultic-dev/vaultic-cli/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "release": "node scripts/release.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.700.0",
+    "@aws-sdk/client-ssm": "^3.700.0",
+    "@azure/identity": "^4.5.0",
+    "@azure/keyvault-secrets": "^4.9.0",
+    "@google-cloud/secret-manager": "^5.6.0",
+    "commander": "^12.1.0",
+    "js-yaml": "^4.1.0",
+    "libsodium-wrappers": "^0.8.4",
+    "prompts": "^2.4.2",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/libsodium-wrappers": "^0.8.2",
+    "@types/node": "^22.7.5",
+    "@types/prompts": "^2.4.9",
+    "tsup": "^8.3.0",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.2"
+  }
+}

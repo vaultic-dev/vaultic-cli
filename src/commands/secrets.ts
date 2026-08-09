@@ -1,0 +1,714 @@
+import readline from 'node:readline';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import type {
+  SecretSummary,
+  SecretRevealed,
+  SecretVisibility,
+  SecretType,
+  UpdateSecretMetadataRequest,
+  SearchSecretsByValueResponse,
+  SecretValidationReport,
+  NormalizeSecretRequest,
+} from '../shared/index.js';
+import { parseDurationMs, RESTRICTED_PLACEHOLDER, SECRET_TYPES } from '../shared/index.js';
+import { ApiClient } from '../lib/api.js';
+import {
+  requireProjectConfig,
+  resolveEnvironment,
+} from '../lib/project-config.js';
+import { envBase, workspaceBase } from '../lib/context.js';
+import { secretLifecycleStatus } from '../lib/secret-lifecycle.js';
+import { getRotationPlugin, listRotationPlugins } from '../rotation/index.js';
+import { renderTemplate } from '../lib/template.js';
+
+function readStdin(): Promise<string> {
+  return new Promise(resolve => {
+    const rl = readline.createInterface({ input: process.stdin });
+    const lines: string[] = [];
+    rl.on('line', l => lines.push(l));
+    rl.on('close', () => resolve(lines.join('\n')));
+  });
+}
+
+/** Interactive prompt used when `secrets set <key>` is run in a TTY with no value: reads
+ *  lines until one containing only ".", so the secret never appears in shell history/argv. */
+function readInteractiveValue(): Promise<string> {
+  console.log('Enter your secret value');
+  console.log('When finished, type a newline followed by a period');
+  console.log("Run 'vaultic secrets set --help' for more information");
+  console.log('———————————————————— START INPUT ————————————————————');
+  return new Promise(resolve => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+      terminal: true,
+    });
+    const lines: string[] = [];
+    rl.on('line', l => {
+      if (l === '.') {
+        rl.close();
+        return;
+      }
+      lines.push(l);
+    });
+    rl.on('close', () => {
+      console.log('————————————————————— END INPUT —————————————————————');
+      resolve(lines.join('\n'));
+    });
+  });
+}
+
+function annotate(s: {
+  inheritedFrom?: string | null;
+  hasPersonalOverride?: boolean;
+  isReference?: boolean;
+  expiresAt?: string | null;
+  rotationReminderIntervalDays?: number | null;
+  lastRotatedAt?: string | null;
+}): string {
+  const tags: string[] = [];
+  if (s.inheritedFrom) tags.push(`inherited from ${s.inheritedFrom}`);
+  if (s.hasPersonalOverride) tags.push('personal override active');
+  if (s.isReference) tags.push('reference');
+  const { expiry, rotationDue } = secretLifecycleStatus(s);
+  if (expiry === 'expired') tags.push(`EXPIRED ${s.expiresAt}`);
+  else if (expiry === 'expiring') tags.push(`expiring ${s.expiresAt}`);
+  if (rotationDue) {
+    tags.push(`rotation overdue (every ${s.rotationReminderIntervalDays}d)`);
+  }
+  return tags.length ? `  (${tags.join(', ')})` : '';
+}
+
+/** `--type database-url` -> `"DATABASE_URL"` — the CLI accepts the friendlier kebab-case spelling
+ *  used in docs/features/secret-value-validators.md; the wire/shared enum is upper-snake. */
+function parseSecretTypeArg(raw: string): SecretType {
+  const upper = raw.toUpperCase().replace(/-/g, '_') as SecretType;
+  if (!SECRET_TYPES.includes(upper)) {
+    throw new Error(
+      `Invalid --type "${raw}" — expected one of: ${SECRET_TYPES.map((t) => t.toLowerCase().replace(/_/g, '-')).join(', ')}`
+    );
+  }
+  return upper;
+}
+
+function parseVisibility(raw: string): SecretVisibility {
+  const v = raw.toLowerCase();
+  if (v !== 'masked' && v !== 'unmasked' && v !== 'restricted') {
+    throw new Error(
+      `Invalid --visibility "${raw}" — expected masked, unmasked, or restricted.`
+    );
+  }
+  return v;
+}
+
+/** Builds the expiresAt/rotationReminderIntervalDays/visibility patch (if any) from `secrets
+ *  set`'s --expires-in/--expires-at/--remind-every/--clear-expiry/--clear-remind/--visibility
+ *  flags. Returns undefined when none of those flags were passed, so callers can tell "no
+ *  metadata change" apart from "clear everything". */
+function buildExpiryMetadata(opts: {
+  expiresIn?: string;
+  expiresAt?: string;
+  remindEvery?: string;
+  clearExpiry?: boolean;
+  clearRemind?: boolean;
+  visibility?: string;
+  type?: string;
+  enforce?: boolean;
+  clearType?: boolean;
+}): UpdateSecretMetadataRequest | undefined {
+  const meta: UpdateSecretMetadataRequest = {};
+  let any = false;
+
+  if (opts.visibility !== undefined) {
+    meta.visibility = parseVisibility(opts.visibility);
+    any = true;
+  }
+
+  if (opts.clearType) {
+    meta.type = 'STRING';
+    any = true;
+  } else if (opts.type !== undefined) {
+    meta.type = parseSecretTypeArg(opts.type);
+    any = true;
+  }
+  if (opts.enforce !== undefined) {
+    meta.enforceValidation = opts.enforce;
+    any = true;
+  }
+
+  if (opts.clearExpiry) {
+    meta.expiresAt = null;
+    any = true;
+  } else if (opts.expiresAt) {
+    const parsed = new Date(opts.expiresAt);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new Error(`Invalid --expires-at date: "${opts.expiresAt}"`);
+    }
+    meta.expiresAt = parsed.toISOString();
+    any = true;
+  } else if (opts.expiresIn) {
+    meta.expiresAt = new Date(
+      Date.now() + parseDurationMs(opts.expiresIn)
+    ).toISOString();
+    any = true;
+  }
+
+  if (opts.clearRemind) {
+    meta.rotationReminderIntervalDays = null;
+    any = true;
+  } else if (opts.remindEvery) {
+    meta.rotationReminderIntervalDays = Math.max(
+      1,
+      Math.round(parseDurationMs(opts.remindEvery) / 86_400_000)
+    );
+    any = true;
+  }
+
+  return any ? meta : undefined;
+}
+
+function describeMetadata(
+  secret: Pick<
+    SecretSummary,
+    'expiresAt' | 'rotationReminderIntervalDays' | 'visibility'
+  >
+): string {
+  const parts: string[] = [];
+  if (secret.visibility && secret.visibility !== 'masked')
+    parts.push(secret.visibility);
+  if (secret.expiresAt) parts.push(`expires ${secret.expiresAt}`);
+  if (secret.rotationReminderIntervalDays)
+    parts.push(`remind every ${secret.rotationReminderIntervalDays}d`);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
+/** For --json output: turns "field omitted" (a restricted secret withholding its value — see
+ *  helpers.ts's visibilityFields on the server) into an explicit `null` rather than a missing
+ *  key, so scripts can reliably check `=== null` instead of `"value" in obj`. */
+function jsonSafe<T extends { maskedValue?: string; value?: string }>(
+  s: T
+): Record<string, unknown> {
+  return { ...s, maskedValue: s.maskedValue ?? null, value: s.value ?? null };
+}
+
+/** Table-mode display string for a secret row: the real value when unmasked, the masked
+ *  placeholder otherwise, or RESTRICTED_PLACEHOLDER when the server withheld it entirely. */
+function displayValue(
+  s: Pick<SecretSummary, 'maskedValue' | 'value' | 'restricted'>
+): string {
+  if (s.restricted) return RESTRICTED_PLACEHOLDER;
+  return s.value ?? s.maskedValue ?? RESTRICTED_PLACEHOLDER;
+}
+
+export async function secretsListCommand(opts: {
+  env?: string;
+  reveal?: boolean;
+  json?: boolean;
+}) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const secrets = await api.get<SecretSummary[]>(
+    `${envBase(cfg, env)}/secrets`
+  );
+
+  if (opts.reveal) {
+    // Restricted secrets 403 on /reveal for a logged-in session — skip the call for those
+    // rather than letting one row's rejection abort the whole listing.
+    const revealed = await Promise.all(
+      secrets.map(
+        async (s): Promise<SecretSummary | SecretRevealed> =>
+          s.restricted
+            ? s
+            : api.post<SecretRevealed>(
+                `${envBase(cfg, env)}/secrets/${s.key}/reveal`
+              )
+      )
+    );
+    if (opts.json) {
+      console.log(JSON.stringify(revealed.map(jsonSafe), null, 2));
+      return;
+    }
+    for (const s of revealed)
+      console.log(`${s.key}=${displayValue(s)}${annotate(s)}`);
+    return;
+  }
+
+  if (opts.json) {
+    console.log(JSON.stringify(secrets.map(jsonSafe), null, 2));
+    return;
+  }
+  for (const s of secrets)
+    console.log(`${s.key}=${displayValue(s)}${annotate(s)}`);
+}
+
+export async function secretsGetCommand(
+  key: string,
+  opts: { env?: string; reveal?: boolean; json?: boolean; previous?: boolean }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const suffix = opts.previous ? '?previous=true' : '';
+  // Restricted secrets 403 on /reveal for a logged-in session — that's the server's own clear
+  // "only service tokens can reveal this" message, so let it propagate as-is rather than
+  // wrapping it (see wrap()'s error handling in index.ts).
+  const secret = opts.reveal
+    ? await api.post<SecretRevealed>(
+        `${envBase(cfg, env)}/secrets/${key}/reveal${suffix}`
+      )
+    : await api.get<SecretSummary>(
+        `${envBase(cfg, env)}/secrets/${key}${suffix}`
+      );
+
+  if (opts.json) {
+    console.log(JSON.stringify(jsonSafe(secret), null, 2));
+    return;
+  }
+  console.log(displayValue(secret));
+}
+
+export interface SecretsRotateOptions {
+  env?: string;
+  fromFile?: string;
+  grace?: string;
+  provider?: string;
+  role?: string;
+  adminConnString?: string;
+  newPassword?: string;
+  /** provider-specific options beyond the common role/adminConnString/newPassword trio, e.g.
+   *  `--option host=% --option endpoint=https://...` — collected by repeated `--option k=v`. */
+  option?: Record<string, string>;
+}
+
+export async function secretsRotateCommand(
+  key: string,
+  value: string | undefined,
+  opts: SecretsRotateOptions
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+
+  let resolvedValue = value;
+
+  if (opts.provider) {
+    if (value !== undefined) {
+      throw new Error(
+        `Don't pass both a value and --provider — the plugin computes the new value itself.`
+      );
+    }
+    const plugin = getRotationPlugin(opts.provider);
+    // `--option k=v` covers whatever a provider needs beyond the three common flags below
+    // (e.g. --option host=% for mysql, --option endpoint=... for generic-webhook); the named
+    // flags win on key collision since they're the explicitly-documented, common-case path.
+    const options: Record<string, string | undefined> = { ...opts.option };
+    if (opts.role !== undefined) options.role = opts.role;
+    if (opts.adminConnString !== undefined) options.adminConnString = opts.adminConnString;
+    if (opts.newPassword !== undefined) options.newPassword = opts.newPassword;
+    const result = await plugin.rotate({
+      key,
+      options,
+      api,
+      envBase: envBase(cfg, env),
+    });
+    console.log(result.summary);
+    resolvedValue = result.newValue;
+  } else if (opts.fromFile) {
+    const { readFileSync } = await import('node:fs');
+    resolvedValue = readFileSync(opts.fromFile, 'utf8').replace(/\n$/, '');
+  } else if (value === '-') {
+    resolvedValue = await readStdin();
+  }
+
+  if (resolvedValue === undefined) {
+    throw new Error(
+      "Provide a new value, use --from-file <path>, --provider <name>, or pass '-' to read from stdin."
+    );
+  }
+
+  const secret = await api.post<SecretSummary>(
+    `${envBase(cfg, env)}/secrets/${key}/rotate`,
+    {
+      value: resolvedValue,
+      graceWindow: opts.grace,
+    }
+  );
+  console.log(
+    `Rotated ${secret.key} in ${env} (now v${secret.version}). ` +
+      (opts.grace
+        ? `Previous value fetchable via 'vaultic secrets get ${key} --previous' until ${secret.rotationGraceUntil}.`
+        : `Previous value fetchable indefinitely via 'vaultic secrets get ${key} --previous' (no --grace given).`)
+  );
+}
+
+export function rotationProvidersCommand() {
+  for (const plugin of listRotationPlugins()) {
+    console.log(`${plugin.name}\n  ${plugin.describe()}\n`);
+  }
+}
+
+export interface SecretsSetOptions {
+  env?: string;
+  fromFile?: string;
+  expiresIn?: string;
+  expiresAt?: string;
+  remindEvery?: string;
+  clearExpiry?: boolean;
+  clearRemind?: boolean;
+  visibility?: string;
+  /** docs/features/secret-value-validators.md — kebab-case, e.g. "database-url". */
+  type?: string;
+  enforce?: boolean;
+  clearType?: boolean;
+}
+
+export async function secretsSetCommand(
+  key: string,
+  value: string | undefined,
+  opts: SecretsSetOptions
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+
+  let resolvedValue = value;
+  if (opts.fromFile) {
+    const { readFileSync } = await import('node:fs');
+    resolvedValue = readFileSync(opts.fromFile, 'utf8').replace(/\n$/, '');
+  } else if (value === '-') {
+    resolvedValue = await readStdin();
+  }
+
+  const metadata = buildExpiryMetadata(opts);
+
+  if (resolvedValue === undefined && !metadata) {
+    if (process.stdin.isTTY) {
+      resolvedValue = await readInteractiveValue();
+    } else {
+      resolvedValue = await readStdin();
+      // Guards against silently setting an empty secret when a script forgets the value and
+      // stdin isn't actually piped from anything (e.g. inherited from /dev/null in CI).
+      if (resolvedValue === '') {
+        throw new Error(
+          'No value provided and no input received on stdin. Pipe a value in, use --from-file <path>, or set ' +
+            '--expires-in/--expires-at/--remind-every/--clear-expiry/--clear-remind to update metadata only.'
+        );
+      }
+    }
+  }
+
+  if (resolvedValue === undefined) {
+    if (!metadata) {
+      throw new Error(
+        "Provide a value, use --from-file <path>, pass '-' to read from stdin, or set " +
+          '--expires-in/--expires-at/--remind-every/--clear-expiry/--clear-remind to update metadata only.'
+      );
+    }
+    const secret = await api.patch<SecretSummary & Partial<{ warnings: string[] }>>(
+      `${envBase(cfg, env)}/secrets/${key}/metadata`,
+      metadata
+    );
+    console.log(`Updated ${secret.key} in ${env}${describeMetadata(secret)}`);
+    printPolicyWarnings(secret.warnings);
+    return;
+  }
+
+  const secret = await api.post<
+    SecretSummary & Partial<{ proposalId: string; status: 'pending'; warnings: string[] }>
+  >(`${envBase(cfg, env)}/secrets`, { key, value: resolvedValue, ...metadata });
+  // The server folds keys to UPPER_SNAKE_CASE (SecretKeySchema) before storing them, so echo the
+  // normalized form when it differs from what was typed rather than silently using it underneath.
+  const normalizedNote =
+    secret.key && secret.key !== key ? ` (normalized from "${key}")` : '';
+  if (secret.status === 'pending') {
+    console.log(
+      `"${env}" is locked — proposed change for ${secret.key}${normalizedNote} (proposal ${secret.proposalId}), awaiting approval.`
+    );
+    printPolicyWarnings(secret.warnings);
+    return;
+  }
+  console.log(
+    `Set ${secret.key}${normalizedNote} in ${env} (v${secret.version})${describeMetadata(secret)}`
+  );
+  printPolicyWarnings(secret.warnings);
+}
+
+/** `WARN`-mode policy violations (docs/features/Implemented/policy-as-code.md) print to stderr
+ *  and never change the exit code — a `BLOCK` violation instead surfaces as the request's own
+ *  422 ApiError, handled by the CLI's normal error path (message printed, non-zero exit), so
+ *  there's nothing extra to do for that case here. */
+function printPolicyWarnings(warnings: string[] | undefined) {
+  for (const w of warnings ?? []) console.error(`warning: ${w}`);
+}
+
+/**
+ * `vaultic secrets validate -e production` — the adoption entry point for
+ * docs/features/secret-value-validators.md: reports every current secret's content-validation
+ * issues against its own declared type, without changing anything. Warnings print to stderr and
+ * exit 0; when at least one `error`-severity issue was found, exits non-zero (via the thrown
+ * generic error path) with the issue list — that's the "found problems" signal `vaultic secrets
+ * validate` is meant to give scripts/CI, distinct from a `PolicyBlocked`/`ValidationBlocked` 422
+ * (nothing here was actually written, so there's no HTTP error to surface).
+ */
+export async function secretsValidateCommand(opts: { env?: string; json?: boolean }) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const report = await api.post<SecretValidationReport>(`${envBase(cfg, env)}/secrets/validate`);
+
+  if (opts.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    let issueCount = 0;
+    for (const entry of report.results) {
+      for (const issue of entry.issues) {
+        issueCount++;
+        console.log(`${entry.key}  [${issue.severity}] ${issue.code}: ${issue.message}`);
+      }
+    }
+    console.log(
+      issueCount === 0
+        ? `No validation issues found across ${report.results.length} secret(s) in "${env}".`
+        : `${issueCount} issue(s) across ${report.results.length} secret(s) in "${env}".`
+    );
+  }
+
+  const hasErrors = report.results.some((e) => e.issues.some((i) => i.severity === 'error'));
+  if (hasErrors) process.exitCode = 1;
+}
+
+/** `vaultic secrets normalize KEY -e production --fix trim` — applies one safe auto-fix and
+ *  writes a new version. Explicit, never automatic (see the design doc's "Auto-fix" section). */
+export async function secretsNormalizeCommand(key: string, opts: { env?: string; fix: string }) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+
+  const fix = opts.fix as NormalizeSecretRequest['fix'];
+  if (!['trim', 'normalize_newlines', 'strip_bom'].includes(fix)) {
+    throw new Error(`Invalid --fix "${opts.fix}" — expected trim, normalize_newlines, or strip_bom.`);
+  }
+
+  const result = await api.post<{ changed: boolean; version: number }>(
+    `${envBase(cfg, env)}/secrets/${key}/normalize`,
+    { fix }
+  );
+  console.log(
+    result.changed
+      ? `Normalized ${key} in ${env} (now v${result.version}).`
+      : `${key} in ${env} already satisfies "${fix}" — nothing to change.`
+  );
+}
+
+export async function secretsDeleteCommand(
+  key: string,
+  opts: { env?: string }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const result = await api.delete<
+    { proposalId?: string; status?: 'pending' } | undefined
+  >(`${envBase(cfg, env)}/secrets/${key}`);
+  if (result?.status === 'pending') {
+    console.log(
+      `"${env}" is locked — proposed deletion of ${key} (proposal ${result.proposalId}), awaiting approval.`
+    );
+    return;
+  }
+  console.log(`Deleted ${key} from ${env}`);
+}
+
+export async function secretsHistoryCommand(
+  key: string,
+  opts: { env?: string; reveal?: boolean }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const versions = await api.get<
+    Array<{
+      version: number;
+      changeType: string;
+      createdAt: string;
+      value?: string;
+    }>
+  >(
+    `${envBase(cfg, env)}/secrets/${key}/history${opts.reveal ? '?reveal=true' : ''}`
+  );
+  for (const v of versions) {
+    console.log(
+      `v${v.version}  ${v.changeType}  ${v.createdAt}${v.value !== undefined ? `  ${v.value}` : ''}`
+    );
+  }
+}
+
+export async function secretsRollbackCommand(
+  key: string,
+  opts: { env?: string; version: string }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const secret = await api.post<SecretSummary>(
+    `${envBase(cfg, env)}/secrets/${key}/rollback`,
+    {
+      version: Number(opts.version),
+    }
+  );
+  console.log(
+    `Rolled back ${secret.key} to v${opts.version} (now v${secret.version})`
+  );
+}
+
+export async function secretsRenameCommand(
+  oldKey: string,
+  newKey: string,
+  opts: { env?: string }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  await api.post(`${envBase(cfg, env)}/secrets/${oldKey}/rename`, { newKey });
+  console.log(`Renamed ${oldKey} -> ${newKey} in ${env}`);
+}
+
+export async function secretsOverrideSetCommand(
+  key: string,
+  value: string | undefined,
+  opts: { env?: string; fromFile?: string }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+
+  let resolvedValue = value;
+  if (opts.fromFile) {
+    const { readFileSync } = await import('node:fs');
+    resolvedValue = readFileSync(opts.fromFile, 'utf8').replace(/\n$/, '');
+  } else if (value === '-') {
+    resolvedValue = await readStdin();
+  }
+  if (resolvedValue === undefined) {
+    throw new Error(
+      "Provide a value, use --from-file <path>, or pass '-' to read from stdin."
+    );
+  }
+
+  await api.put(`${envBase(cfg, env)}/secrets/${key}/override`, {
+    value: resolvedValue,
+  });
+  console.log(
+    `Set personal override for ${key} in ${env} (visible only to you)`
+  );
+}
+
+export async function secretsOverrideClearCommand(
+  key: string,
+  opts: { env?: string }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  await api.delete(`${envBase(cfg, env)}/secrets/${key}/override`);
+  console.log(`Cleared personal override for ${key} in ${env}`);
+}
+
+export interface SecretsSubstituteOptions {
+  env?: string;
+  output?: string;
+}
+
+/**
+ * `vaultic secrets substitute [template]`: render a template file (or stdin) against this
+ * environment's secrets — see docs/features/secret-injection-templates.md and lib/template.ts.
+ */
+export async function secretsSubstituteCommand(
+  templatePath: string | undefined,
+  opts: SecretsSubstituteOptions
+) {
+  if (templatePath && !existsSync(templatePath)) {
+    throw new Error(`Template file not found: ${templatePath}`);
+  }
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+
+  const source = templatePath
+    ? readFileSync(templatePath, 'utf8')
+    : await readStdin();
+  const secrets = await api.get<Record<string, string>>(
+    `${envBase(cfg, env)}/export`
+  );
+  const rendered = renderTemplate(source, secrets);
+
+  if (opts.output) {
+    writeFileSync(opts.output, rendered);
+    console.error(
+      `Rendered ${templatePath ?? 'stdin'} -> ${opts.output} for environment "${env}"`
+    );
+    return;
+  }
+  process.stdout.write(rendered);
+}
+
+export interface SecretsSearchByValueOptions {
+  fromFile?: string;
+  json?: boolean;
+}
+
+/**
+ * `vaultic secrets search-by-value [value]`: workspace-wide (not env-scoped, unlike every other
+ * `secrets` subcommand — a value can live in any project/environment), finds secrets whose
+ * *current* value exactly matches. The server never decrypts anything to answer this — it
+ * hashes the supplied value with a keyed HMAC and compares against an indexed column (see
+ * `docs/features/search-secrets-by-value.md`) — but the value still has to reach the server as
+ * plaintext to be hashed, so it's always sent as a POST body, never a CLI flag that'd land in
+ * shell history; use '-' or --from-file the same way `secrets set` does.
+ */
+export async function secretsSearchByValueCommand(
+  value: string | undefined,
+  opts: SecretsSearchByValueOptions
+) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+
+  let resolvedValue = value;
+  if (opts.fromFile) {
+    const { readFileSync } = await import('node:fs');
+    resolvedValue = readFileSync(opts.fromFile, 'utf8').replace(/\n$/, '');
+  } else if (value === '-') {
+    resolvedValue = await readStdin();
+  }
+  if (resolvedValue === undefined) {
+    throw new Error(
+      "Provide a value to search for, use --from-file <path>, or pass '-' to read from stdin."
+    );
+  }
+
+  const result = await api.post<SearchSecretsByValueResponse>(
+    `${workspaceBase(cfg.workspace)}/secrets-health/search-by-value`,
+    {
+      value: resolvedValue,
+    }
+  );
+
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (result.matches.length === 0) {
+    console.log('No secrets in this workspace currently have that value.');
+  } else {
+    for (const m of result.matches) {
+      console.log(`${m.projectSlug}/${m.environmentSlug}  ${m.key}`);
+    }
+  }
+  if (result.incomplete) {
+    console.log(
+      "\nNote: some secrets haven't been indexed for value search yet and were excluded from these results."
+    );
+  }
+}
