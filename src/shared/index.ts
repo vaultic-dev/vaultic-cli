@@ -1742,3 +1742,16 @@ export const DecideAccessReviewItemRequestSchema = z.object({
 export type DecideAccessReviewItemRequest = z.infer<
   typeof DecideAccessReviewItemRequestSchema
 >;
+
+// ---------- Server edition detection ----------
+
+/** `GET /version` — unauthenticated, registered next to `/health` on both server codebases.
+ *  Lets the CLI tell a self-hosted Open Vaultic server (a separate, smaller codebase — projects/
+ *  environments/secrets/tokens only, no multi-tenancy) apart from vaultic.dev/Vaultic Enterprise,
+ *  so it can hide or clearly refuse commands the server has no route for instead of failing with
+ *  a raw 404. */
+export const ServerInfoSchema = z.object({
+  product: z.enum(['open-vaultic', 'vaultic']),
+  version: z.string(),
+});
+export type ServerInfo = z.infer<typeof ServerInfoSchema>;
