@@ -1,5 +1,6 @@
 import readline from 'node:readline';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import prompts from 'prompts';
 import type {
   SecretSummary,
   SecretRevealed,
@@ -9,8 +10,18 @@ import type {
   SearchSecretsByValueResponse,
   SecretValidationReport,
   NormalizeSecretRequest,
+  SecretConsumersResponse,
+  SecretDependentsResponse,
+  UnusedSecretsResponse,
+  BulkDeleteUnusedSecretsResponse,
+  BlastRadius,
 } from '../shared/index.js';
-import { parseDurationMs, RESTRICTED_PLACEHOLDER, SECRET_TYPES } from '../shared/index.js';
+import {
+  parseDurationMs,
+  RESTRICTED_PLACEHOLDER,
+  SECRET_TYPES,
+  DEFAULT_UNUSED_SECRET_DAYS,
+} from '../shared/index.js';
 import { ApiClient } from '../lib/api.js';
 import {
   requireProjectConfig,
@@ -268,6 +279,80 @@ export async function secretsGetCommand(
   console.log(displayValue(secret));
 }
 
+/** "12 minutes ago" / "3 days ago" — used by the blast-radius prompt and `secrets consumers`. */
+function relativeTime(iso: string): string {
+  const sec = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  if (sec < 60) return 'just now';
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} minute${min === 1 ? '' : 's'} ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr} hour${hr === 1 ? '' : 's'} ago`;
+  const day = Math.round(hr / 24);
+  return `${day} day${day === 1 ? '' : 's'} ago`;
+}
+
+/**
+ * docs/features/secret-usage-attribution.md's confirmation step, wired into both `secrets
+ * rotate` and `secrets delete`: fetches the target's blast radius and prints it, then prompts
+ * unless `--yes` was passed (for CI). Skipped entirely — no fetch failure, no prompt — when the
+ * blast radius is completely empty, so a secret nobody uses and nothing references stays a
+ * one-step operation. Best-effort: a failed blast-radius lookup never blocks the action itself,
+ * it just means the caller proceeds without a warning it would have otherwise gotten.
+ *
+ * Returns whether the caller should proceed.
+ */
+async function confirmBlastRadius(
+  api: ApiClient,
+  base: string,
+  key: string,
+  env: string,
+  opts: { yes?: boolean }
+): Promise<boolean> {
+  let blastRadius: BlastRadius;
+  try {
+    blastRadius = await api.get<BlastRadius>(`${base}/secrets/${key}/blast-radius`);
+  } catch {
+    return true;
+  }
+
+  const hasDependents = blastRadius.dependents.length > 0;
+  const hasConsumers = blastRadius.consumerCount > 0;
+  const hasCloudSync = blastRadius.cloudSyncTargets.length > 0;
+  if (!hasDependents && !hasConsumers && !hasCloudSync) return true;
+
+  console.log(`\n  Blast radius for ${key} (${env}):`);
+  if (hasDependents) {
+    console.log(
+      `    ${blastRadius.dependents.length} secret${blastRadius.dependents.length === 1 ? '' : 's'} interpolate it:  ` +
+        blastRadius.dependents.map((d) => d.key).join(', ')
+    );
+  }
+  if (hasConsumers) {
+    console.log(
+      `    ${blastRadius.consumerCount} consumer${blastRadius.consumerCount === 1 ? '' : 's'} in the last 7 days:`
+    );
+    for (const c of blastRadius.recentConsumers) {
+      console.log(`      ${c.actorType.padEnd(8)} ${c.actorLabel.padEnd(20)} last read ${relativeTime(c.lastSeenAt)}`);
+    }
+  }
+  if (hasCloudSync) {
+    console.log(
+      `    ${blastRadius.cloudSyncTargets.length} cloud sync target${blastRadius.cloudSyncTargets.length === 1 ? '' : 's'}: ` +
+        `${blastRadius.cloudSyncTargets.join(', ')} (${env})`
+    );
+  }
+  console.log('');
+
+  if (opts.yes) return true;
+  const { proceed } = await prompts({
+    type: 'confirm',
+    name: 'proceed',
+    message: 'Continue?',
+    initial: false,
+  });
+  return !!proceed;
+}
+
 export interface SecretsRotateOptions {
   env?: string;
   fromFile?: string;
@@ -279,6 +364,9 @@ export interface SecretsRotateOptions {
   /** provider-specific options beyond the common role/adminConnString/newPassword trio, e.g.
    *  `--option host=% --option endpoint=https://...` — collected by repeated `--option k=v`. */
   option?: Record<string, string>;
+  /** suppress the blast-radius confirmation prompt (docs/features/secret-usage-attribution.md)
+   *  — for CI. */
+  yes?: boolean;
 }
 
 export async function secretsRotateCommand(
@@ -289,6 +377,13 @@ export async function secretsRotateCommand(
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
+
+  // Before anything else — including a `--provider` plugin, which can itself mutate the target
+  // system's credentials — so a declined confirmation never lets a side effect through first.
+  if (!(await confirmBlastRadius(api, envBase(cfg, env), key, env, opts))) {
+    console.log('Aborted.');
+    return;
+  }
 
   let resolvedValue = value;
 
@@ -503,11 +598,15 @@ export async function secretsNormalizeCommand(key: string, opts: { env?: string;
 
 export async function secretsDeleteCommand(
   key: string,
-  opts: { env?: string }
+  opts: { env?: string; yes?: boolean }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
+  if (!(await confirmBlastRadius(api, envBase(cfg, env), key, env, opts))) {
+    console.log('Aborted.');
+    return;
+  }
   const result = await api.delete<
     { proposalId?: string; status?: 'pending' } | undefined
   >(`${envBase(cfg, env)}/secrets/${key}`);
@@ -711,4 +810,146 @@ export async function secretsSearchByValueCommand(
       "\nNote: some secrets haven't been indexed for value search yet and were excluded from these results."
     );
   }
+}
+
+// ---------- Secret usage attribution (docs/features/secret-usage-attribution.md) ----------
+
+/** `vaultic secrets consumers KEY -e production` — "who actually uses this?": every distinct
+ *  actor (user, service token, federated workload) that has read or revealed it. */
+export async function secretsConsumersCommand(
+  key: string,
+  opts: { env?: string; json?: boolean }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const result = await api.get<SecretConsumersResponse>(
+    `${envBase(cfg, env)}/secrets/${key}/consumers`
+  );
+
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.consumers.length === 0) {
+    console.log(`Nobody has read ${key} through Vaultic yet.`);
+    return;
+  }
+  for (const c of result.consumers) {
+    console.log(
+      `${c.actorType.padEnd(8)} ${c.actorLabel.padEnd(30)} last read ${relativeTime(c.lastSeenAt)}  ` +
+        `(${c.readCount} read${c.readCount === 1 ? '' : 's'}, ${c.revealCount} reveal${c.revealCount === 1 ? '' : 's'})`
+    );
+  }
+}
+
+/** `vaultic secrets dependents KEY -e production` — "what breaks if I rotate this?" (reference
+ *  half; see `secrets consumers` for the actor half): every secret elsewhere in the workspace
+ *  whose value transitively resolves back to this one. Indentation reflects depth. */
+export async function secretsDependentsCommand(
+  key: string,
+  opts: { env?: string; json?: boolean }
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+  const result = await api.get<SecretDependentsResponse>(
+    `${envBase(cfg, env)}/secrets/${key}/dependents`
+  );
+
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.dependents.length === 0) {
+    console.log(`No secret currently depends on ${key}, directly or transitively.`);
+    return;
+  }
+  for (const d of result.dependents) {
+    console.log(
+      `${'  '.repeat(d.depth - 1)}${d.projectSlug}/${d.environmentSlug}  ${d.key}  (${d.referenceText})`
+    );
+  }
+  if (result.incomplete) {
+    console.log('\nNote: some restricted secrets were skipped — results may be incomplete.');
+  }
+}
+
+export interface SecretsUnusedOptions {
+  days?: string;
+  json?: boolean;
+  /** bulk-move every listed secret to trash (restorable for 30 days — same trash every other
+   *  delete path uses, never a hard delete). */
+  delete?: boolean;
+  yes?: boolean;
+}
+
+/** `vaultic secrets unused --days 90 [--delete]` — workspace-wide (not env-scoped, like
+ *  `search-by-value`): secrets nobody has *read* in `--days`, the inverse of (and more useful
+ *  than) staleness. Requires the one-off per-workspace usage backfill to have finished — see
+ *  `UnusedSecretsResponse.collectingSince`'s doc comment — otherwise prints a "still collecting"
+ *  notice instead of a (misleadingly empty-looking) result. */
+export async function secretsUnusedCommand(opts: SecretsUnusedOptions) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const days = opts.days ? Number(opts.days) : DEFAULT_UNUSED_SECRET_DAYS;
+  const result = await api.get<UnusedSecretsResponse>(
+    `${workspaceBase(cfg.workspace)}/secrets-health/unused?days=${days}`
+  );
+
+  if (opts.json && !opts.delete) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (!result.collectingSince) {
+    console.log(
+      'Vaultic is still seeding usage history for this workspace from existing audit records — try again shortly.'
+    );
+    return;
+  }
+
+  if (result.secrets.length === 0) {
+    console.log(`Every secret has been read within the last ${days} days.`);
+    return;
+  }
+
+  for (const s of result.secrets) {
+    console.log(
+      `${s.projectSlug}/${s.environmentSlug}  ${s.key}  ` +
+        `${s.lastReadAt ? `last read ${s.lastReadAt}` : 'never read'}${s.bulkOnly ? '  (bulk only)' : ''}`
+    );
+  }
+
+  if (!opts.delete) return;
+
+  console.log(`\n${result.secrets.length} secret(s) will be moved to trash (restorable for 30 days).`);
+  if (!opts.yes) {
+    const { proceed } = await prompts({
+      type: 'confirm',
+      name: 'proceed',
+      message: `Move ${result.secrets.length} secret(s) to trash?`,
+      initial: false,
+    });
+    if (!proceed) {
+      console.log('Aborted.');
+      return;
+    }
+  }
+
+  const deleteResult = await api.post<BulkDeleteUnusedSecretsResponse>(
+    `${workspaceBase(cfg.workspace)}/secrets-health/unused/delete`,
+    {
+      items: result.secrets.map((s) => ({
+        projectSlug: s.projectSlug,
+        environmentSlug: s.environmentSlug,
+        key: s.key,
+      })),
+    }
+  );
+  console.log(
+    `Moved ${deleteResult.deleted.length} to trash` +
+      (deleteResult.skipped.length > 0 ? `, skipped ${deleteResult.skipped.length}` : '') +
+      '.'
+  );
 }

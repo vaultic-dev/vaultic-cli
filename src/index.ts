@@ -17,7 +17,7 @@ import {
   isImportSourceKind,
   type ImportSourceOptions,
 } from './commands/import-source.js';
-import { IMPORT_SOURCE_KINDS } from './shared/index.js';
+import { IMPORT_SOURCE_KINDS, DEFAULT_UNUSED_SECRET_DAYS } from './shared/index.js';
 import { statusCommand } from './commands/status.js';
 import { DEFAULT_APPSETTINGS_DELIMITER } from './lib/formats.js';
 import { syncCommand } from './commands/sync.js';
@@ -46,6 +46,10 @@ import {
   secretsSearchByValueCommand,
   secretsValidateCommand,
   secretsNormalizeCommand,
+  secretsConsumersCommand,
+  secretsDependentsCommand,
+  secretsUnusedCommand,
+  type SecretsUnusedOptions,
 } from './commands/secrets.js';
 import {
   envListCommand,
@@ -395,6 +399,7 @@ secrets
   .command('delete')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option('--yes', 'skip the blast-radius confirmation prompt (for CI)')
   .action(wrap(secretsDeleteCommand));
 secrets
   .command('history')
@@ -457,7 +462,33 @@ secrets
     },
     {} as Record<string, string>
   )
+  .option('--yes', 'skip the blast-radius confirmation prompt (for CI)')
   .action(wrap(secretsRotateCommand));
+
+secrets
+  .command('consumers')
+  .description('Every distinct actor that has read or revealed this secret')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsConsumersCommand));
+secrets
+  .command('dependents')
+  .description(
+    'Every secret elsewhere in the workspace whose value transitively references this one'
+  )
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsDependentsCommand));
+secrets
+  .command('unused')
+  .description('Secrets nobody has read in --days (workspace-wide)')
+  .option('--days <n>', `default ${DEFAULT_UNUSED_SECRET_DAYS}`)
+  .option('--json', 'machine-readable output')
+  .option('--delete', 'move every listed secret to trash')
+  .option('--yes', 'skip the confirmation prompt when using --delete (for CI)')
+  .action(wrap((opts: SecretsUnusedOptions) => secretsUnusedCommand(opts)));
 
 program
   .command('rotation-providers')

@@ -404,6 +404,10 @@ export const SecretSummarySchema = z.object({
   /** number of entries in this secret's comment thread (see SecretComment) — surfaced on the
    *  row so the comment/mention feature is discoverable without opening the panel first. */
   commentCount: z.number().int().optional(),
+  /** docs/features/secret-usage-attribution.md — denormalized off `SecretAccessRollup`, null
+   *  means never read since that column existed (see `Secret.lastReadAt`'s doc comment). Backs
+   *  the row's "never read" badge. */
+  lastReadAt: z.string().nullable().optional(),
 });
 export type SecretSummary = z.infer<typeof SecretSummarySchema>;
 
@@ -1378,6 +1382,156 @@ export const SecretReferencesResponseSchema = z.object({
 });
 export type SecretReferencesResponse = z.infer<
   typeof SecretReferencesResponseSchema
+>;
+
+// ---------- Secret usage attribution & blast-radius analysis ----------
+// (docs/features/secret-usage-attribution.md) — the join between AuditLogEntry (who read what)
+// and the `${...}` reference graph (references.ts/resolve.ts) that neither answered on its own.
+
+/** Discriminates a consumer/blast-radius actor row. `workload` is a federated read (see
+ *  docs/features/workload-identity-federation-v1.md) attributed to the matched trust *rule*
+ *  rather than the ephemeral per-run token it minted — distinct from a plain `token` (an
+ *  admin-created ServiceToken) even though both are `ActorType.TOKEN` under the hood, because
+ *  conflating them would show "token: workload:github:acme/backend-api" identically to a real
+ *  static CI credential, losing the one distinction that matters here (one row per workflow, not
+ *  per run). */
+export const SecretUsageActorTypeSchema = z.enum(['user', 'token', 'agent', 'workload']);
+export type SecretUsageActorType = z.infer<typeof SecretUsageActorTypeSchema>;
+
+/** One distinct actor that has read or revealed a secret — a `SecretAccessRollup` row, joined to
+ *  a display label. Never includes the value itself, only that it was read. */
+export const SecretConsumerSchema = z.object({
+  actorType: SecretUsageActorTypeSchema,
+  /** e.g. "alice@acme.com" (user), "token:ci-deploy" (token), "agent:release-bot" (agent), or
+   *  "workload:github:acme/backend-api@main" (workload) — same "type:name" convention as
+   *  `AuditLogEntry.actorLabel`. Suffixed with " (revoked)"/" (disabled)" when the underlying
+   *  token/agent no longer exists or is disabled, so a stale consumer row doesn't read as live. */
+  actorLabel: z.string(),
+  firstSeenAt: z.string(),
+  lastSeenAt: z.string(),
+  readCount: z.number().int(),
+  revealCount: z.number().int(),
+  /** see `SecretAccessRollup.bulkReadCount`'s doc comment — always <= readCount. */
+  bulkReadCount: z.number().int(),
+});
+export type SecretConsumer = z.infer<typeof SecretConsumerSchema>;
+
+export const SecretConsumersResponseSchema = z.object({
+  consumers: z.array(SecretConsumerSchema),
+});
+export type SecretConsumersResponse = z.infer<
+  typeof SecretConsumersResponseSchema
+>;
+
+/** One secret elsewhere in the workspace whose value transitively resolves back to the target
+ *  (`A -> B -> C`: C is a depth-2 dependent of A) — the transitive closure of
+ *  `SecretReferenceUsageSchema`'s one-level reverse lookup. */
+export const SecretDependentSchema = SecretsHealthLocationSchema.extend({
+  key: z.string(),
+  referenceText: z.string(),
+  /** 1 = directly references the target; 2+ = reaches it through intermediate secrets. */
+  depth: z.number().int(),
+});
+export type SecretDependent = z.infer<typeof SecretDependentSchema>;
+
+export const SecretDependentsResponseSchema = z.object({
+  dependents: z.array(SecretDependentSchema),
+  incomplete: z.boolean(),
+});
+export type SecretDependentsResponse = z.infer<
+  typeof SecretDependentsResponseSchema
+>;
+
+/** Minimal location+key identifier for a dependent secret inside a blast-radius summary —
+ *  same minimal-disclosure shape as `DuplicateValueMemberSchema`, no reference text needed here
+ *  since the summary only needs to say *how many* and *which*, not *how*. */
+export const BlastRadiusDependentSchema = SecretsHealthLocationSchema.extend({
+  key: z.string(),
+});
+export type BlastRadiusDependent = z.infer<typeof BlastRadiusDependentSchema>;
+
+export const BlastRadiusConsumerSchema = z.object({
+  actorType: SecretUsageActorTypeSchema,
+  actorLabel: z.string(),
+  lastSeenAt: z.string(),
+});
+export type BlastRadiusConsumer = z.infer<typeof BlastRadiusConsumerSchema>;
+
+/** Combined "what breaks if I rotate/delete this" summary shown before both actions, in the CLI
+ *  and web — see the design doc's CLI example. `recentConsumers` is capped/windowed (last 7
+ *  days) rather than every consumer ever, since this is a confirmation prompt, not a report. */
+export const BlastRadiusSchema = z.object({
+  key: z.string(),
+  dependents: z.array(BlastRadiusDependentSchema),
+  dependentsIncomplete: z.boolean(),
+  /** consumers seen within the last 7 days, most recent first — capped at 10 for the prompt;
+   *  see `consumerCount` for the true total. */
+  recentConsumers: z.array(BlastRadiusConsumerSchema),
+  /** total distinct consumers ever recorded, not just the windowed `recentConsumers` above. */
+  consumerCount: z.number().int(),
+  /** cloud-sync target names (e.g. "aws-secrets-manager") configured on the secret's environment
+   *  — these pull the whole environment, so they're blast-radius even with zero individual
+   *  consumer reads recorded. */
+  cloudSyncTargets: z.array(z.string()),
+  /** true when at least one consumer read this within the last 24h ("this is live") — the CLI's
+   *  single loudest signal for "don't rotate this without warning someone first". */
+  liveWithinLast24h: z.boolean(),
+});
+export type BlastRadius = z.infer<typeof BlastRadiusSchema>;
+
+/** Default "never read" threshold for the Unused Secrets tab, in days — matches the design doc's
+ *  `?days=90` example. */
+export const DEFAULT_UNUSED_SECRET_DAYS = 90;
+
+export const UnusedSecretSchema = SecretsHealthLocationSchema.extend({
+  key: z.string(),
+  /** null means never read since `Secret.lastReadAt` existed (see that column's doc comment) —
+   *  distinct from "not read in `days`", which also covers this case. */
+  lastReadAt: z.string().nullable(),
+  /** true when every recorded read of this secret was a bulk environment-wide fetch, never an
+   *  individually-targeted one — a weaker "used" signal (see `SecretAccessRollup.bulkReadCount`'s
+   *  doc comment). False (not just "no data") when there's no read activity at all. */
+  bulkOnly: z.boolean(),
+});
+export type UnusedSecret = z.infer<typeof UnusedSecretSchema>;
+
+export const UnusedSecretsResponseSchema = z.object({
+  days: z.number().int(),
+  /** ISO timestamp the workspace's one-off usage backfill finished, or null while it's still
+   *  pending — the caller must show a "collecting data since <date>" banner instead of `secrets`
+   *  when null, since every secret would otherwise look unread on day one (see
+   *  `Workspace.secretUsageBackfilledAt`'s doc comment). */
+  collectingSince: z.string().nullable(),
+  secrets: z.array(UnusedSecretSchema),
+});
+export type UnusedSecretsResponse = z.infer<
+  typeof UnusedSecretsResponseSchema
+>;
+
+/** Bulk "move to trash" from the Unused Secrets tab/CLI — always routes through the existing
+ *  30-day trash (see SECRET_TRASH_RETENTION_DAYS above), never a hard delete, same as the
+ *  single-secret delete route it reuses. */
+export const BulkDeleteUnusedSecretsRequestSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        projectSlug: SlugSchema,
+        environmentSlug: SlugSchema,
+        key: z.string(),
+      })
+    )
+    .min(1),
+});
+export type BulkDeleteUnusedSecretsRequest = z.infer<
+  typeof BulkDeleteUnusedSecretsRequestSchema
+>;
+
+export const BulkDeleteUnusedSecretsResponseSchema = z.object({
+  deleted: z.array(z.string()), // "projectSlug/environmentSlug/key"
+  skipped: z.array(z.string()),
+});
+export type BulkDeleteUnusedSecretsResponse = z.infer<
+  typeof BulkDeleteUnusedSecretsResponseSchema
 >;
 
 // ---------- SAML SSO (workspace-scoped identity provider connection) ----------
