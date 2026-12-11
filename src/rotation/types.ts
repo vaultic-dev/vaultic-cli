@@ -32,6 +32,23 @@ export interface RotationResult {
   newValue: string;
   /** one-line human-readable description of what was rotated, printed by the CLI */
   summary: string;
+  /**
+   * Whether the pre-rotation credential still authenticates against the target system.
+   *
+   * `retained` means the grace window is real — consumers that haven't re-read the secret keep
+   * working until `vaultic secrets retire` runs. `cutover` means the old credential died with
+   * the rotation, so `--grace` only keeps serving something the target already rejects.
+   * `undefined` when talking to a server predating two-phase rotation: that's "unknown", not
+   * "cutover", so the CLI stays quiet rather than warning wrongly.
+   */
+  previousCredential?: 'retained' | 'cutover';
+  /** whether the server-side provider implements retirement at all */
+  supportsRetire?: boolean;
+}
+
+export interface RetirementResult {
+  /** one-line human-readable description of what was retired, printed by the CLI */
+  summary: string;
 }
 
 export interface RotationPlugin {
@@ -41,4 +58,11 @@ export interface RotationPlugin {
   describe(): string;
   /** performs the rotation against the external system and returns the new value */
   rotate(ctx: RotationContext): Promise<RotationResult>;
+  /**
+   * Invalidates the credential the pre-rotation value names, once consumers have picked up the
+   * new one. Every server-executed plugin can relay this call; whether the provider behind it
+   * can actually retire is reported per rotation via `RotationResult.supportsRetire`, and
+   * refused server-side otherwise.
+   */
+  retire?(ctx: RotationContext): Promise<RetirementResult>;
 }

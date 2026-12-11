@@ -51,6 +51,7 @@ import {
   secretsUnusedCommand,
   type SecretsUnusedOptions,
 } from './commands/secrets.js';
+  secretsRetireCommand,
 import {
   envListCommand,
   envCreateCommand,
@@ -206,6 +207,10 @@ program
   .option(
     '--provider <slug>',
     'workload identity provider to exchange against (with --workload; or set $VAULTIC_WORKLOAD_PROVIDER)'
+  .option(
+    '--otp <code>',
+    'two-factor code (or recovery code) for --email/--password login on an account with 2FA on'
+  )
   )
   .option('--workspace <slug>', 'workspace slug (with --workload, when addressing a provider by name)')
   .option('--audience <aud>', 'audience to request from the runtime (with --workload; default "vaultic")')
@@ -485,6 +490,38 @@ secrets
   .command('dependents')
   .description(
     'Every secret elsewhere in the workspace whose value transitively references this one'
+secrets
+  .command('retire')
+  .description(
+    'Invalidate the pre-rotation credential, once every consumer has the new value'
+  )
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .requiredOption(
+    '--provider <name>',
+    'the provider the secret was rotated with (must match)'
+  )
+  .option(
+    '--role <role>',
+    '[postgres/mysql/redis] role/user that was rotated (must match the rotation)'
+  )
+  .option(
+    '--admin-conn-string <url>',
+    '[postgres/mysql/redis] connect with different credentials than the value being retired'
+  )
+  .option(
+    '--option <key=value>',
+    'extra provider-specific option (repeatable), must match the rotation',
+    (val: string, prev: Record<string, string>) => {
+      const idx = val.indexOf('=');
+      if (idx === -1) throw new Error(`--option expects key=value, got "${val}"`);
+      prev[val.slice(0, idx)] = val.slice(idx + 1);
+      return prev;
+    },
+    {} as Record<string, string>
+  )
+  .action(wrap(secretsRetireCommand));
+
   )
   .argument('<key>')
   .option('-e, --env <environment>')

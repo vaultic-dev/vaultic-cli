@@ -369,6 +369,29 @@ export interface SecretsRotateOptions {
   yes?: boolean;
 }
 
+/**
+ * Assembles the provider-specific option bag from the common named flags plus any `--option
+ * k=v` pairs. `--option` covers whatever a provider needs beyond the common trio (e.g.
+ * `--option host=%` for mysql, `--option endpoint=...` for generic-webhook); the named flags
+ * win on key collision since they're the explicitly-documented, common-case path.
+ *
+ * Shared by rotate and retire so a rotation and its retirement can't disagree about which
+ * account they're targeting — passing `--role` to one and not the other would otherwise leave
+ * the wrong credential live.
+ */
+function providerOptions(opts: {
+  role?: string;
+  adminConnString?: string;
+  newPassword?: string;
+  option?: Record<string, string>;
+}): Record<string, string | undefined> {
+  const options: Record<string, string | undefined> = { ...opts.option };
+  if (opts.role !== undefined) options.role = opts.role;
+  if (opts.adminConnString !== undefined) options.adminConnString = opts.adminConnString;
+  if (opts.newPassword !== undefined) options.newPassword = opts.newPassword;
+  return options;
+}
+
 export async function secretsRotateCommand(
   key: string,
   value: string | undefined,
@@ -386,6 +409,7 @@ export async function secretsRotateCommand(
   }
 
   let resolvedValue = value;
+  let previousCredential: 'retained' | 'cutover' | undefined;
 
   if (opts.provider) {
     if (value !== undefined) {
@@ -394,20 +418,14 @@ export async function secretsRotateCommand(
       );
     }
     const plugin = getRotationPlugin(opts.provider);
-    // `--option k=v` covers whatever a provider needs beyond the three common flags below
-    // (e.g. --option host=% for mysql, --option endpoint=... for generic-webhook); the named
-    // flags win on key collision since they're the explicitly-documented, common-case path.
-    const options: Record<string, string | undefined> = { ...opts.option };
-    if (opts.role !== undefined) options.role = opts.role;
-    if (opts.adminConnString !== undefined) options.adminConnString = opts.adminConnString;
-    if (opts.newPassword !== undefined) options.newPassword = opts.newPassword;
     const result = await plugin.rotate({
       key,
-      options,
+      options: providerOptions(opts),
       api,
       envBase: envBase(cfg, env),
     });
     console.log(result.summary);
+    previousCredential = result.previousCredential;
     resolvedValue = result.newValue;
   } else if (opts.fromFile) {
     const { readFileSync } = await import('node:fs');
@@ -434,6 +452,70 @@ export async function secretsRotateCommand(
       (opts.grace
         ? `Previous value fetchable via 'vaultic secrets get ${key} --previous' until ${secret.rotationGraceUntil}.`
         : `Previous value fetchable indefinitely via 'vaultic secrets get ${key} --previous' (no --grace given).`)
+  );
+
+  // The grace window governs what Vaultic serves, not whether the old credential still works —
+  // so say which of those two just happened. Silent when the server didn't report it (older
+  // server): unknown is not the same as cutover, and guessing would be the wrong warning.
+  if (previousCredential === 'cutover') {
+    console.log(
+      `\nWarning: the ${opts.provider} provider rotates by cutover — the previous credential ` +
+        `stopped working the moment this ran. Consumers that haven't re-read ${key} yet are ` +
+        `already failing; the grace window only keeps serving a credential the target rejects.`
+    );
+  } else if (previousCredential === 'retained') {
+    console.log(
+      `\nThe previous credential is still valid. Once every consumer has picked up the new ` +
+        `value, invalidate it:\n  vaultic secrets retire ${key} --provider ${opts.provider} -e ${env}`
+    );
+  }
+}
+
+export interface SecretsRetireOptions {
+  env?: string;
+  provider: string;
+  role?: string;
+  adminConnString?: string;
+  option?: Record<string, string>;
+}
+
+/**
+ * `vaultic secrets retire KEY --provider mysql` — phase two of provider-assisted rotation.
+ *
+ * Deliberately a separate command rather than a `rotate --retire` flag: it takes no value, no
+ * `--grace`, and no blast-radius prompt (it removes an *outgoing* credential rather than
+ * changing what consumers resolve), so folding it into `rotate` would mean a flag that
+ * invalidates most of that command's surface.
+ *
+ * There is no timer for this. Vaultic can't see how long consumers cache a secret — the
+ * Kubernetes operator's `refreshIntervalSeconds` alone defaults to 60 and varies per resource —
+ * so only the operator knows when the window has actually closed.
+ */
+export async function secretsRetireCommand(
+  key: string,
+  opts: SecretsRetireOptions
+) {
+  const cfg = requireProjectConfig();
+  const env = resolveEnvironment(opts.env);
+  const api = new ApiClient();
+
+  const plugin = getRotationPlugin(opts.provider);
+  if (!plugin.retire) {
+    throw new Error(
+      `The ${opts.provider} plugin doesn't support retirement.`
+    );
+  }
+
+  const result = await plugin.retire({
+    key,
+    options: providerOptions(opts),
+    api,
+    envBase: envBase(cfg, env),
+  });
+  console.log(result.summary);
+  console.log(
+    `Retired the previous credential for ${key} in ${env}. ` +
+      `'vaultic secrets get ${key} --previous' now returns 410 Gone.`
   );
 }
 

@@ -74,6 +74,105 @@ describe('postgres rotation plugin (calls the API, never touches a database dire
     expect(result.summary).toContain('svc');
   });
 
+  it('relays previousCredential and supportsRetire back to the caller', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              newValue: 'mysql://svc:new-pw@localhost:3306/app',
+              summary: 'Rotated MySQL account',
+              previousCredential: 'retained',
+              supportsRetire: true,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+      )
+    );
+
+    const result = await postgresRotationPlugin.rotate({
+      key: 'DB_URL',
+      options: {},
+      api,
+      envBase,
+    });
+    expect(result.previousCredential).toBe('retained');
+    expect(result.supportsRetire).toBe(true);
+  });
+
+  it('leaves previousCredential undefined against a server that predates two-phase rotation', async () => {
+    // Unknown is not "cutover" — the CLI must not print a downtime warning it can't justify.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ newValue: 'v2', summary: 'Rotated' }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+      )
+    );
+
+    const result = await postgresRotationPlugin.rotate({
+      key: 'DB_URL',
+      options: {},
+      api,
+      envBase,
+    });
+    expect(result.previousCredential).toBeUndefined();
+    expect(result.supportsRetire).toBeUndefined();
+  });
+
+  it('POSTs to /secrets/:key/rotate/retire with the same provider and options', async () => {
+    let capturedUrl: string | undefined;
+    let capturedBody: unknown;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        capturedUrl = url;
+        capturedBody = JSON.parse(init.body);
+        return new Response(
+          JSON.stringify({ summary: 'Discarded the previous password' }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      })
+    );
+
+    const result = await postgresRotationPlugin.retire!({
+      key: 'DB_URL',
+      options: { role: 'svc' },
+      api,
+      envBase,
+    });
+
+    expect(capturedUrl).toBe(
+      `https://vaultic.test${envBase}/secrets/DB_URL/rotate/retire`
+    );
+    expect(capturedBody).toEqual({
+      provider: 'postgres',
+      options: { role: 'svc' },
+    });
+    expect(result.summary).toContain('Discarded');
+  });
+
+  it('surfaces the server refusing retirement for a cutover provider', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ error: 'Provider "postgres" rotates by cutover' }),
+            { status: 400 }
+          )
+      )
+    );
+
+    await expect(
+      postgresRotationPlugin.retire!({ key: 'X', options: {}, api, envBase })
+    ).rejects.toThrow(/rotates by cutover/);
+  });
+
   it('propagates an error response from the API (e.g. an invalid connection string)', async () => {
     vi.stubGlobal(
       'fetch',
