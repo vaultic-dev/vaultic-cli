@@ -54,6 +54,10 @@ export interface PlanEntitlements {
      *  "downgrade never locks existing data" posture as every other entitlement here); it just
      *  can't add more. */
     policies: boolean;
+    /** Dynamic secrets (docs/feature/01-dynamic-secrets.md) — gates creating a
+     *  DynamicSecretConfig. Issuing, renewing and revoking leases on an existing config is never
+     *  gated (same "downgrade never locks existing data" posture as every other entitlement). */
+    dynamicSecrets: boolean;
   };
 }
 
@@ -96,6 +100,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       workloadIdentity: false,
       accessReviews: false,
       policies: false,
+      dynamicSecrets: false,
     },
   },
   TEAM: {
@@ -115,6 +120,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       workloadIdentity: true,
       accessReviews: true,
       policies: true,
+      dynamicSecrets: true,
     },
   },
 };

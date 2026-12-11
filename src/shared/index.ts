@@ -8,6 +8,7 @@ import { TokenAccessSchema } from './token-access.js';
 export * from './workload-identity.js';
 export * from './agents.js';
 export * from './policy.js';
+export * from './dynamic-secrets.js';
 export * from './validators.js';
 import { SecretTypeSchema, ValidationIssueSchema, SecretTypeMetadataSchema } from './validators.js';
 

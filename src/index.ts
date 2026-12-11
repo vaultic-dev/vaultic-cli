@@ -65,6 +65,14 @@ import {
   envRejectCommand,
 } from './commands/env.js';
 import {
+  dynamicCreateCommand,
+  dynamicListCommand,
+  dynamicLeaseCommand,
+  dynamicLeasesCommand,
+  dynamicRenewCommand,
+  dynamicRevokeCommand,
+} from './commands/dynamic.js';
+import {
   tokensCreateCommand,
   tokensListCommand,
   tokensRevokeCommand,
@@ -708,6 +716,56 @@ tokens
   .command('revoke')
   .argument('<tokenId>')
   .action(wrap(tokensRevokeCommand));
+
+const dynamic = program
+  .command('dynamic')
+  .description('Dynamic secrets: short-lived, per-lease database/cloud credentials');
+dynamic
+  .command('create')
+  .description('Create a dynamic secret (admin). Root credential is read as JSON from stdin.')
+  .argument('<key>')
+  .requiredOption('--provider <provider>', 'postgres | aws-sts-assume-role')
+  .requiredOption('--settings-file <path>', 'JSON provider settings (e.g. host/port/database/grants, or roleArn/region)')
+  .option('--root-from-stdin', 'read the root credential JSON from stdin')
+  .option('--default-ttl <duration>', 'e.g. "1h" (default 1h)')
+  .option('--max-ttl <duration>', 'e.g. "24h" (default 24h, capped by the provider)')
+  .option('--max-leases <n>', 'cap on simultaneously active leases')
+  .option('-e, --env <environment>', 'environment to use')
+  .action(wrap(dynamicCreateCommand));
+dynamic
+  .command('list')
+  .description('List dynamic secrets in an environment')
+  .option('-e, --env <environment>', 'environment to use')
+  .option('--json', 'output JSON')
+  .action(wrap(dynamicListCommand));
+dynamic
+  .command('lease')
+  .description('Issue a fresh credential (shown once)')
+  .argument('<key>')
+  .option('--ttl <duration>', 'e.g. "30m" (default: the dynamic secret\'s default TTL)')
+  .option('--consumer <label>', 'self-reported consumer label shown in the lease list')
+  .option('--format <format>', 'env | json', 'env')
+  .option('-e, --env <environment>', 'environment to use')
+  .action(wrap(dynamicLeaseCommand));
+dynamic
+  .command('leases')
+  .description('List leases (admins see all; others see their own)')
+  .argument('<key>')
+  .option('--all', 'include revoked and expired leases')
+  .option('--json', 'output JSON')
+  .option('-e, --env <environment>', 'environment to use')
+  .action(wrap(dynamicLeasesCommand));
+dynamic
+  .command('renew')
+  .argument('<leaseId>')
+  .option('--increment <duration>', 'extend to now + this (default: the default TTL), capped at the max TTL')
+  .option('-e, --env <environment>', 'environment to use')
+  .action(wrap(dynamicRenewCommand));
+dynamic
+  .command('revoke')
+  .argument('<leaseId>')
+  .option('-e, --env <environment>', 'environment to use')
+  .action(wrap(dynamicRevokeCommand));
 
 const agent = program
   .command('agent')
