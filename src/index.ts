@@ -30,6 +30,17 @@ import {
   agentSessionsListCommand,
 } from './commands/agents.js';
 import {
+  proxyServiceCreateCommand,
+  proxyServiceListCommand,
+  proxyServiceSetDisabledCommand,
+  proxyServiceDeleteCommand,
+  agentGrantCommand,
+  agentRevokeCommand,
+  agentGrantsListCommand,
+} from './commands/agent-proxy.js';
+import { agentProxyRunCommand } from './commands/agent-proxy-run.js';
+import { approvalsListCommand, approvalDecideCommand } from './commands/agent-approvals.js';
+import {
   secretsListCommand,
   secretsGetCommand,
   secretsSetCommand,
@@ -40,6 +51,7 @@ import {
   secretsOverrideSetCommand,
   secretsOverrideClearCommand,
   secretsRotateCommand,
+  secretsRetireCommand,
   rotationProvidersCommand,
   secretsSubstituteCommand,
   type SecretsSubstituteOptions,
@@ -51,7 +63,6 @@ import {
   secretsUnusedCommand,
   type SecretsUnusedOptions,
 } from './commands/secrets.js';
-  secretsRetireCommand,
 import {
   envListCommand,
   envCreateCommand,
@@ -197,6 +208,10 @@ program
     'skip opening a browser; prompt for email/password instead'
   )
   .option(
+    '--otp <code>',
+    'two-factor code (or recovery code) for --email/--password login on an account with 2FA on'
+  )
+  .option(
     '--profile <name>',
     'save under a named profile (e.g. separate work/personal accounts) and switch to it'
   )
@@ -207,10 +222,6 @@ program
   .option(
     '--provider <slug>',
     'workload identity provider to exchange against (with --workload; or set $VAULTIC_WORKLOAD_PROVIDER)'
-  .option(
-    '--otp <code>',
-    'two-factor code (or recovery code) for --email/--password login on an account with 2FA on'
-  )
   )
   .option('--workspace <slug>', 'workspace slug (with --workload, when addressing a provider by name)')
   .option('--audience <aud>', 'audience to request from the runtime (with --workload; default "vaultic")')
@@ -480,17 +491,6 @@ secrets
   .action(wrap(secretsRotateCommand));
 
 secrets
-  .command('consumers')
-  .description('Every distinct actor that has read or revealed this secret')
-  .argument('<key>')
-  .option('-e, --env <environment>')
-  .option('--json', 'machine-readable output')
-  .action(wrap(secretsConsumersCommand));
-secrets
-  .command('dependents')
-  .description(
-    'Every secret elsewhere in the workspace whose value transitively references this one'
-secrets
   .command('retire')
   .description(
     'Invalidate the pre-rotation credential, once every consumer has the new value'
@@ -522,6 +522,17 @@ secrets
   )
   .action(wrap(secretsRetireCommand));
 
+secrets
+  .command('consumers')
+  .description('Every distinct actor that has read or revealed this secret')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsConsumersCommand));
+secrets
+  .command('dependents')
+  .description(
+    'Every secret elsewhere in the workspace whose value transitively references this one'
   )
   .argument('<key>')
   .option('-e, --env <environment>')
@@ -817,7 +828,8 @@ agent
   .option('--keys <patterns...>', 'key allowlist globs, e.g. DEPLOY_*')
   .option('--max-session <duration>', 'ceiling on a session\'s duration, e.g. "30m" (default 1h)')
   .option('--max-actions <n>', 'ceiling on a session\'s action count (default 500)')
-  .option('--require-approval', 'not yet supported — reserved for a later release')
+  .option('--require-approval', "first use of each proxied service / revealed secret, per session, needs a workspace admin's approval (see `agent approvals`)")
+  .option('--secretless', 'secretless-only: may use proxied services but can never read secret values')
   .action(wrap(agentCreateCommand));
 agent.command('list').action(wrap(agentListCommand));
 agent
@@ -839,7 +851,69 @@ agentSession
   .option('-p, --project <slug>', 'narrow the agent\'s standing scope for this session')
   .option('-e, --env <environment>', 'narrow the agent\'s standing scope for this session')
   .option('--keys <patterns...>', 'narrow the agent\'s key allowlist for this session')
+  .option('--services <names...>', 'narrow to these proxied services for this session')
+  .option('--secretless', 'this session can never read secret values (proxy only)')
   .action(wrap(agentSessionStartCommand));
+const proxyService = agent
+  .command('proxy-service')
+  .description('Services agents may call through Vaultic without seeing the credential (docs/feature/02-secretless-agent-proxy.md)');
+proxyService
+  .command('create')
+  .argument('<name>')
+  .requiredOption('--secret <key>', 'existing secret key holding the credential')
+  .requiredOption('-e, --env <environment>', 'environment the secret is resolved in')
+  .requiredOption('--host <hosts...>', 'allowed hosts, e.g. api.stripe.com or *.example.com')
+  .option('-p, --project <slug>', 'project (defaults to the linked project)')
+  .option('--header <spec>', 'inject as a header, e.g. "Authorization: Bearer {{value}}"')
+  .option('--basic', 'inject as HTTP Basic auth (the secret is the username unless --username-key is set)')
+  .option('--username-key <key>', 'with --basic: secret key holding the username')
+  .option('--query-param <name>', 'inject as a query-string parameter')
+  .option('--oauth-token-url <url>', 'OAuth2 client-credentials: the secret is the client secret; Vaultic fetches and caches the access token (host must be in --host)')
+  .option('--oauth-client-id-key <key>', 'with --oauth-token-url: secret key holding the client id')
+  .option('--oauth-scope <scope>', 'with --oauth-token-url: scope to request')
+  .option('--dynamic-header <spec...>', 'dynamic secret: set a header from the lease, e.g. "Authorization: Bearer {{token}}" (--secret names the dynamic secret)')
+  .option('--dynamic-basic <fields>', 'dynamic secret: HTTP Basic from lease fields, "usernameField:passwordField"')
+  .option('--dynamic-ttl <seconds>', 'dynamic secret: requested lease lifetime (60-3600)')
+  .option('--method <methods>', 'comma-separated allowed methods, e.g. GET,POST (default: all)')
+  .option('--path <globs...>', "allowed path globs, e.g. '/v1/*' (* = one segment, ** = any; default: all)")
+  .option('--via-gateway', "call from the environment's Gateway (private-network targets); fails if none is assigned")
+  .option('--no-scrub', 'do not redact the credential from responses')
+  .option('--max-response <bytes>', 'response size cap in bytes (default 1 MiB)')
+  .action(wrap(proxyServiceCreateCommand));
+proxyService.command('list').action(wrap(proxyServiceListCommand));
+proxyService
+  .command('disable')
+  .argument('<name>')
+  .action(wrap((name: string) => proxyServiceSetDisabledCommand(name, true)));
+proxyService
+  .command('enable')
+  .argument('<name>')
+  .action(wrap((name: string) => proxyServiceSetDisabledCommand(name, false)));
+proxyService.command('delete').argument('<name>').action(wrap(proxyServiceDeleteCommand));
+const agentApprovals = agent.command('approvals').description('First-use approvals for agents created with --require-approval');
+agentApprovals
+  .command('list')
+  .option('--all', 'include approved and denied requests')
+  .action(wrap(approvalsListCommand));
+agentApprovals.command('approve').argument('<id>').action(wrap((id: string) => approvalDecideCommand(id, 'approve')));
+agentApprovals.command('deny').argument('<id>').action(wrap((id: string) => approvalDecideCommand(id, 'deny')));
+agent
+  .command('grant')
+  .argument('<agent>')
+  .argument('<service>')
+  .description('Let an agent use a proxied service')
+  .action(wrap(agentGrantCommand));
+agent
+  .command('revoke')
+  .argument('<agent>')
+  .argument('<service>')
+  .description("Revoke an agent's access to a proxied service")
+  .action(wrap(agentRevokeCommand));
+agent
+  .command('grants')
+  .argument('<agent>')
+  .description("List an agent's proxied-service grants")
+  .action(wrap(agentGrantsListCommand));
 agentSession
   .command('end')
   .argument('<agent>')
@@ -1308,4 +1382,23 @@ function wrap<A extends unknown[]>(fn: (...args: A) => Promise<void> | void) {
 }
 
 await checkForUpdates(pkg.version);
+const agentProxyCmd = program
+  .command('agent-proxy')
+  .description('Run an agent process behind a local HTTPS proxy that injects credentials it never sees (docs/feature/02-secretless-agent-proxy.md)');
+agentProxyCmd
+  .command('run')
+  .description('Run <command> with HTTPS_PROXY and a CA bundle pointing at a local Vaultic proxy')
+  .argument('<agent>', 'agent whose granted proxied services the process may use')
+  .argument('<command...>', 'command to run, after `--`')
+  .option('--services <names...>', 'narrow to these proxied services')
+  .option('--strict', 'refuse connections to hosts that are not proxied services (default: tunnel them untouched)')
+  .option('--duration <duration>', 'session length, e.g. "30m"')
+  .option('--purpose <text>', 'shown in the sessions panel')
+  .option('--quiet', 'do not log proxied requests to stderr')
+  .action(
+    wrap(async (agentName: string, command: string[], opts: Record<string, unknown>) => {
+      process.exitCode = await agentProxyRunCommand(agentName, command, opts);
+    })
+  );
+
 await program.parseAsync(process.argv);

@@ -19,16 +19,9 @@ export async function agentCreateCommand(
     maxSession?: string;
     maxActions?: string;
     requireApproval?: boolean;
+    secretless?: boolean;
   }
 ) {
-  // Caught client-side rather than round-tripping to the server: approval workflows aren't wired
-  // up yet (see docs/features/agent-credential-brokering.md's slice 2), and the server rejects
-  // this too, but failing fast here is a better experience.
-  if (opts.requireApproval) {
-    throw new Error(
-      "--require-approval isn't supported yet — approval workflows land in a later release."
-    );
-  }
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const agent = await api.post<Agent>(agentsBase(cfg.workspace), {
@@ -40,8 +33,10 @@ export async function agentCreateCommand(
     keyPatterns: opts.keys ?? [],
     maxSessionMinutes: opts.maxSession ? Math.round(parseDurationMs(opts.maxSession) / 60_000) : undefined,
     maxSessionActions: opts.maxActions ? Number(opts.maxActions) : undefined,
+    ...(opts.secretless ? { revealAllowed: false } : {}),
+    ...(opts.requireApproval ? { requireApproval: true } : {}),
   });
-  console.log(`Created agent "${agent.name}" (owner: ${agent.ownerEmail}, access: ${agent.access})`);
+  console.log(`Created agent "${agent.name}" (owner: ${agent.ownerEmail}, access: ${agent.access}${agent.revealAllowed ? "" : ", secretless-only"}${agent.requireApproval ? ", requires approval" : ""})`);
 }
 
 export async function agentListCommand() {
@@ -66,16 +61,25 @@ export async function agentDisableCommand(name: string) {
 
 export async function agentSessionStartCommand(
   agentName: string,
-  opts: { purpose?: string; duration?: string; project?: string; env?: string; keys?: string[] }
+  opts: { purpose?: string; duration?: string; project?: string; env?: string; keys?: string[]; services?: string[]; secretless?: boolean }
 ) {
   const cfg = requireProjectConfig();
   const api = new ApiClient();
-  const hasTaskScope = opts.project || opts.env || (opts.keys && opts.keys.length > 0);
+  const hasTaskScope =
+    opts.project || opts.env || (opts.keys && opts.keys.length > 0) || opts.services || opts.secretless;
   const session = await api.post<AgentSessionCreated>(`${agentsBase(cfg.workspace)}/${agentName}/sessions`, {
     purpose: opts.purpose,
     durationMinutes: opts.duration ? Math.round(parseDurationMs(opts.duration) / 60_000) : undefined,
     ...(hasTaskScope
-      ? { taskScope: { projectSlug: opts.project, environmentSlug: opts.env, keyPatterns: opts.keys } }
+      ? {
+          taskScope: {
+            projectSlug: opts.project,
+            environmentSlug: opts.env,
+            keyPatterns: opts.keys,
+            proxiedServices: opts.services,
+            ...(opts.secretless ? { revealAllowed: false } : {}),
+          },
+        }
       : {}),
   });
   console.log(`Started session ${session.id} for "${agentName}" (expires ${session.expiresAt}):`);

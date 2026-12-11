@@ -24,7 +24,8 @@ instructions).
 
 ```bash
 vaultic login                      # opens a browser to approve the login (--no-browser for the
-                                    # email/password prompt, --token to paste one)
+                                    # email/password prompt, --token to paste one; add --otp <code>
+                                    # on an account with two-factor authentication)
 vaultic init                       # interactive: pick/create workspace -> project -> default env
                                     # writes .vaultic.yaml in the current directory
 
@@ -47,7 +48,7 @@ otherwise it defaults to `http://localhost:4000`.
 |---|---|
 | Auth | `login`, `logout`, `whoami` |
 | Project setup | `init` (writes `.vaultic.yaml`) |
-| Secrets | `secrets list/get/set/delete/history/rollback/rename/rotate/substitute`, `secrets override set/clear`, `rotation-providers` |
+| Secrets | `secrets list/get/set/delete/history/rollback/rename/rotate/retire/substitute`, `secrets override set/clear`, `rotation-providers` |
 | Local file sync | `run`, `export`, `import`, `status`, `sync` |
 | Environments | `env list/create/duplicate/diff/promote/lock/unlock/proposals/approve/reject` |
 | Workspace | `workspace invite/invites/revoke-invite/members/set-role/remove-member/accept-invite` |

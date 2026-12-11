@@ -37,6 +37,10 @@ if (branch !== "main") {
   process.exit(1);
 }
 
+// Refuse to release with a stale vendored copy of the server's wire schemas (skipped, with a
+// warning, when the Vaultic checkout isn't alongside).
+execFileSync("node", ["scripts/sync-shared.mjs", "--check"], { cwd: repoRoot, stdio: "inherit" });
+
 execFileSync("npm", ["version", bump, "-m", "cli: v%s"], { cwd: repoRoot, stdio: "inherit" });
 
 const { version } = JSON.parse(readFileSync(pkgPath, "utf8"));

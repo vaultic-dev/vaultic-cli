@@ -9,6 +9,8 @@ export * from './workload-identity.js';
 export * from './agents.js';
 export * from './policy.js';
 export * from './dynamic-secrets.js';
+export * from './agent-proxy.js';
+export * from './agent-approvals.js';
 export * from './validators.js';
 import { SecretTypeSchema, ValidationIssueSchema, SecretTypeMetadataSchema } from './validators.js';
 
@@ -494,14 +496,54 @@ export type ExecuteRotationRequest = z.infer<
   typeof ExecuteRotationRequestSchema
 >;
 
+/**
+ * What happened to the pre-rotation credential when the provider ran.
+ *
+ * - `retained` — it still authenticates against the target system, so the secret's grace window
+ *   genuinely keeps consumers working until the credential is retired.
+ * - `cutover`  — it stopped working the moment the rotation ran. Consumers that have not yet
+ *   re-read the secret are already failing, and the grace window cannot help them.
+ */
+export const PreviousCredentialStateSchema = z.enum(['retained', 'cutover']);
+export type PreviousCredentialState = z.infer<
+  typeof PreviousCredentialStateSchema
+>;
+
 export const ExecuteRotationResponseSchema = z.object({
   /** the new value to store as the secret's next version */
   newValue: z.string(),
   /** one-line human-readable description of what was rotated, printed by the CLI */
   summary: z.string(),
+  /** whether the pre-rotation credential survived — decides whether a grace window means
+   *  anything. Optional so this CLI keeps working against a server predating two-phase
+   *  rotation, where the answer is unknown rather than "cutover". */
+  previousCredential: PreviousCredentialStateSchema.optional(),
+  /** whether this provider implements retirement at all, so the CLI knows a second phase exists */
+  supportsRetire: z.boolean().optional(),
 });
 export type ExecuteRotationResponse = z.infer<
   typeof ExecuteRotationResponseSchema
+>;
+
+/**
+ * Phase two of provider-assisted rotation: invalidating the credential the *previous* value
+ * names, once consumers have had a grace window to pick up the new one. Only meaningful for
+ * providers that reported `previousCredential: "retained"`.
+ */
+export const RetireRotationRequestSchema = z.object({
+  /** rotation provider id — must match the one used to execute the rotation */
+  provider: z.string(),
+  /** the same provider-specific flags passed to execution, e.g. { role, adminConnString } */
+  options: z.record(z.string().optional()).optional(),
+});
+export type RetireRotationRequest = z.infer<typeof RetireRotationRequestSchema>;
+
+export const RetireRotationResponseSchema = z.object({
+  /** one-line human-readable description of what was retired, printed by the CLI */
+  summary: z.string(),
+});
+export type RetireRotationResponse = z.infer<
+  typeof RetireRotationResponseSchema
 >;
 
 /** Parses durations like "1h", "30m", "2d" into milliseconds. Shared by the server (grace

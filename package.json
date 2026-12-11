@@ -27,6 +27,8 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "sync-shared": "node scripts/sync-shared.mjs",
+    "check-shared": "node scripts/sync-shared.mjs --check",
     "dev": "tsx src/index.ts",
     "test": "vitest run",
     "release": "node scripts/release.mjs",

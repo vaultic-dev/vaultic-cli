@@ -26,6 +26,13 @@ export const TaskScopeRequestSchema = z.object({
   environmentSlug: z.string().optional(),
   keyPatterns: z.array(z.string()).optional(),
   access: TokenAccessSchema.optional(),
+  /** Names of proxied services (docs/feature/02-secretless-agent-proxy.md) this session may use.
+   *  Narrowing only: omitted = every service the agent is granted; set = that subset. */
+  proxiedServices: z.array(z.string()).optional(),
+  /** `false` = this session may use proxied services but can never reveal/export plaintext
+   *  ("secretless only"). Narrowing only: `true`/omitted never overrides an agent that already
+   *  has `revealAllowed: false`. */
+  revealAllowed: z.boolean().optional(),
 });
 export type TaskScopeRequest = z.infer<typeof TaskScopeRequestSchema>;
 
@@ -36,6 +43,9 @@ export const TaskScopeSchema = z.object({
   environmentId: z.string().nullable(),
   keyPatterns: z.array(z.string()),
   access: TokenAccessSchema.nullable(),
+  /** Service names; absent/null = no narrowing. */
+  proxiedServices: z.array(z.string()).nullable().optional(),
+  revealAllowed: z.boolean().nullable().optional(),
 });
 export type TaskScope = z.infer<typeof TaskScopeSchema>;
 
@@ -57,9 +67,10 @@ export const AgentSchema = z.object({
   environmentId: z.string().nullable(),
   access: TokenAccessSchema,
   keyPatterns: z.array(z.string()),
-  /** Not yet enforced in slice 1 — see docs/features/agent-credential-brokering.md. Kept in the
-   *  wire schema so slice 2's approval workflow is additive, not a breaking schema change. */
+  /** See CreateAgentRequestSchema. */
   requireApproval: z.boolean(),
+  /** false = secretless-only: reveal/export/share are refused; only proxy use is possible. */
+  revealAllowed: z.boolean(),
   maxSessionMinutes: z.number().int(),
   maxSessionActions: z.number().int(),
   activeSessionCount: z.number().int(),
@@ -78,9 +89,11 @@ export const CreateAgentRequestSchema = z.object({
   environmentSlug: z.string().optional(),
   access: TokenAccessSchema.default('read'),
   keyPatterns: z.array(z.string()).default([]),
-  /** Slice 1 rejects `true` at the route (see routes/agents.ts) — the field stays here so the
-   *  request shape doesn't change again when slice 2 lands. */
+  /** First use of each proxied service / revealed secret, per session, needs an admin's approval
+   *  (see AgentApprovalSchema). Bulk reads (export, share links, lease issue) are refused outright. */
   requireApproval: z.boolean().default(false),
+  /** Set false to make a secretless-only agent (docs/feature/02-secretless-agent-proxy.md). */
+  revealAllowed: z.boolean().default(true),
   maxSessionMinutes: z
     .number()
     .int()
@@ -123,6 +136,14 @@ export const AgentSessionCreatedSchema = AgentSessionSchema.extend({
   token: z.string(),
 });
 export type AgentSessionCreated = z.infer<typeof AgentSessionCreatedSchema>;
+
+export const UpdateAgentRequestSchema = z.object({
+  revealAllowed: z.boolean().optional(),
+  /** Human approval of this agent's first use of each proxied service / revealed secret, per
+   *  session. */
+  requireApproval: z.boolean().optional(),
+});
+export type UpdateAgentRequest = z.infer<typeof UpdateAgentRequestSchema>;
 
 export const CreateAgentSessionRequestSchema = z.object({
   purpose: z.string().max(500).optional(),

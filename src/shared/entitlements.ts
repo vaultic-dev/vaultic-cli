@@ -58,6 +58,10 @@ export interface PlanEntitlements {
      *  DynamicSecretConfig. Issuing, renewing and revoking leases on an existing config is never
      *  gated (same "downgrade never locks existing data" posture as every other entitlement). */
     dynamicSecrets: boolean;
+    /** Secretless agent proxy (docs/feature/02-secretless-agent-proxy.md) — gates creating a
+     *  ProxiedService. Granting, listing and *using* existing services is never gated (same
+     *  "downgrade never locks existing data" posture as every other entitlement). */
+    agentProxy: boolean;
   };
 }
 
@@ -101,6 +105,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       accessReviews: false,
       policies: false,
       dynamicSecrets: false,
+      agentProxy: false,
     },
   },
   TEAM: {
@@ -121,6 +126,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       accessReviews: true,
       policies: true,
       dynamicSecrets: true,
+      agentProxy: true,
     },
   },
 };
