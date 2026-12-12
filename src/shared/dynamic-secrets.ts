@@ -7,7 +7,7 @@ import { z } from 'zod';
  * Durations are the same "30m" / "1h" / "2d" strings as grace windows (parseDurationMs).
  */
 
-export const DYNAMIC_SECRET_PROVIDERS = ['postgres', 'aws-sts-assume-role'] as const;
+export const DYNAMIC_SECRET_PROVIDERS = ['postgres', 'aws-sts-assume-role', 'mysql', 'redis', 'sqlserver', 'webhook', 'mongodb-atlas', 'gcp-service-account-impersonation', 'cloudflare-api-token', 'gitlab-access-token', 'sendgrid-api-key', 'elasticsearch-api-key', 'azure-app-secret', 'http-template'] as const;
 export type DynamicSecretProviderId = (typeof DYNAMIC_SECRET_PROVIDERS)[number];
 
 export const LEASE_STATUSES = ['ACTIVE', 'REVOKING', 'REVOKED', 'EXPIRED', 'REVOKE_FAILED'] as const;
@@ -20,7 +20,7 @@ export const CreateDynamicSecretRequestSchema = z.object({
   provider: z.enum(DYNAMIC_SECRET_PROVIDERS),
   /** provider settings — validated by the provider itself (see rotation-executors' dynamic/) */
   settings: z.record(z.unknown()),
-  /** write-only: postgres { username, password }; aws-sts-assume-role { accessKeyId, secretAccessKey } */
+  /** write-only: postgres/mysql/sqlserver { username, password }; redis { password, username? }; webhook { secret }; mongodb-atlas { publicKey, privateKey }; gcp-service-account-impersonation { serviceAccountKey }; cloudflare-api-token { apiToken }; gitlab-access-token { token }; sendgrid-api-key { apiKey }; elasticsearch-api-key { apiKey | username, password }; azure-app-secret { clientId, clientSecret }; http-template { any string fields, referenced as {{root.<field>}} }; aws-sts-assume-role { accessKeyId, secretAccessKey } */
   rootCredential: z.record(z.string()),
   defaultTtl: DurationString.optional(),
   maxTtl: DurationString.optional(),
