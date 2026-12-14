@@ -63,6 +63,7 @@ import {
   secretsUnusedCommand,
   type SecretsUnusedOptions,
 } from './commands/secrets.js';
+import { projectsListCommand, projectsCreateCommand, projectsUpdateCommand } from './commands/projects.js';
 import {
   envListCommand,
   envCreateCommand,
@@ -611,6 +612,31 @@ secrets
   .requiredOption('--fix <kind>', 'trim | normalize_newlines | strip_bom')
   .option('-e, --env <environment>')
   .action(wrap((key: string, opts: { env?: string; fix: string }) => secretsNormalizeCommand(key, opts)));
+
+const projects = program
+  .command('projects')
+  .description('List and manage projects (folders are a display grouping only: the slug never changes)');
+projects
+  .command('list')
+  .description('List projects with their folder')
+  .option('--folder <path>', 'only this folder and its sub-folders ("" = ungrouped)')
+  .option('--workspace <slug>', 'workspace (defaults to .vaultic.yaml)')
+  .option('--json', 'output JSON')
+  .action(wrap(projectsListCommand));
+projects
+  .command('create')
+  .argument('<slug>')
+  .option('--name <name>', 'display name (defaults to the slug)')
+  .option('--folder <path>', 'display folder, e.g. "team/backend" (max 3 levels)')
+  .option('--workspace <slug>', 'workspace (defaults to .vaultic.yaml)')
+  .action(wrap(projectsCreateCommand));
+projects
+  .command('update')
+  .argument('<slug>')
+  .option('--name <name>', 'new display name')
+  .option('--folder <path>', 'move to this folder; "" clears it')
+  .option('--workspace <slug>', 'workspace (defaults to .vaultic.yaml)')
+  .action(wrap(projectsUpdateCommand));
 
 const env = program.command('env').description('Manage environments');
 env.command('list').action(wrap(envListCommand));

@@ -164,6 +164,8 @@ export const ProjectSchema = z.object({
   slug: SlugSchema,
   name: z.string(),
   createdAt: z.string(),
+  /** display-only grouping label ("team/backend"); null = ungrouped. Never part of the slug. */
+  folder: z.string().nullable().optional(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 
