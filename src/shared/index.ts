@@ -10,6 +10,7 @@ export * from './agents.js';
 export * from './policy.js';
 export * from './dynamic-secrets.js';
 export * from './agent-proxy.js';
+export * from './access-requests.js';
 export * from './agent-approvals.js';
 export * from './validators.js';
 import { SecretTypeSchema, ValidationIssueSchema, SecretTypeMetadataSchema } from './validators.js';
@@ -293,6 +294,8 @@ export const CreateAccessGrantRequestSchema = z.object({
   /** omit for a project-wide grant; set to scope the grant to one environment */
   environmentSlug: z.string().optional(),
   role: GrantRoleSchema,
+  /** ISO time the grant stops working; omit for a permanent grant. */
+  expiresAt: z.string().datetime({ offset: true }).optional(),
 });
 export type CreateAccessGrantRequest = z.infer<
   typeof CreateAccessGrantRequestSchema
@@ -307,6 +310,10 @@ export const AccessGrantSchema = z.object({
   environmentSlug: z.string().nullable(),
   role: GrantRoleSchema,
   createdAt: z.string(),
+  /** null = permanent */
+  expiresAt: z.string().nullable(),
+  /** the AccessRequest that produced this grant, if any */
+  requestId: z.string().nullable(),
 });
 export type AccessGrant = z.infer<typeof AccessGrantSchema>;
 
@@ -1106,6 +1113,11 @@ export const WEBHOOK_EVENTS = [
   'cloudsync.failed',
   'access_review.started',
   'access_review.completed',
+  'access_request.created',
+  'access_request.approved',
+  'access_request.denied',
+  'access_request.break_glass',
+  'access_grant.expired',
 ] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 

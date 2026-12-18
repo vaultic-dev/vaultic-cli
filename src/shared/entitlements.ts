@@ -62,6 +62,12 @@ export interface PlanEntitlements {
      *  ProxiedService. Granting, listing and *using* existing services is never gated (same
      *  "downgrade never locks existing data" posture as every other entitlement). */
     agentProxy: boolean;
+    /** Time-bound access requests (docs/feature/05-time-bound-access-requests.md) — gates
+     *  creating an AccessRequest or an AccessRequestPolicy. Deciding, revoking and expiring
+     *  existing requests is never gated, and expiry always runs, so a downgraded workspace never
+     *  keeps temporary access past its end. An admin setting `expiresAt` on a direct grant is
+     *  not gated. */
+    accessRequests: boolean;
   };
 }
 
@@ -106,6 +112,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       policies: false,
       dynamicSecrets: false,
       agentProxy: false,
+      accessRequests: false,
     },
   },
   TEAM: {
@@ -127,6 +134,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       policies: true,
       dynamicSecrets: true,
       agentProxy: true,
+      accessRequests: true,
     },
   },
 };

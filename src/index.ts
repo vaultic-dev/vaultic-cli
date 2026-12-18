@@ -130,6 +130,15 @@ import {
   accessGrantCommand,
   accessListCommand,
   accessRevokeCommand,
+  accessRequestCommand,
+  accessRequestsCommand,
+  accessApproveCommand,
+  accessDecideCommand,
+  accessExtendCommand,
+  accessReviewBreakGlassCommand,
+  accessPolicyListCommand,
+  accessPolicySetCommand,
+  accessPolicyDeleteCommand,
 } from './commands/access.js';
 import { shareCommand } from './commands/share.js';
 import {
@@ -750,7 +759,7 @@ workspace
 const access = program
   .command('access')
   .description(
-    'Manage per-project/per-environment access grants for the current project'
+    'Manage access grants and time-bound access requests for the current project'
   );
 access
   .command('grant')
@@ -760,11 +769,12 @@ access
     '-e, --env <environment>',
     'scope the grant to a single environment (default: whole project)'
   )
+  .option('--expires <duration>', 'make it temporary, e.g. "8h", "2d" (default: permanent)')
   .action(
     wrap(
       (
         email: string,
-        opts: { role?: 'developer' | 'read-only'; env?: string }
+        opts: { role?: 'developer' | 'read-only'; env?: string; expires?: string }
       ) => accessGrantCommand(email, opts)
     )
   );
@@ -776,6 +786,76 @@ access
   .command('revoke')
   .argument('<grantId>')
   .action(wrap(accessRevokeCommand));
+
+// Time-bound access requests (docs/feature/05-time-bound-access-requests.md)
+access
+  .command('request')
+  .description('Ask for temporary access to the current project or one environment')
+  .option('-e, --env <environment>', 'one environment (default: whole project)')
+  .option('-r, --role <role>', '"developer" | "read-only"', 'developer')
+  .option('-d, --duration <duration>', 'e.g. "4h", "90m", "2d" (default: the scope\'s default, 8h)')
+  .option('--reason <text>', 'justification, e.g. an incident id')
+  .option('--break-glass', 'self-approve now, if the scope\'s policy allows it (reviewed afterwards)')
+  .action(wrap(accessRequestCommand));
+access
+  .command('requests')
+  .description('List access requests you made or can decide')
+  .option('--pending', 'only pending requests')
+  .option('--mine', 'only requests you made')
+  .option('--review', 'only break-glass requests waiting for review')
+  .action(wrap(accessRequestsCommand));
+access
+  .command('approve')
+  .argument('<requestId>')
+  .option('-d, --duration <duration>', 'grant a shorter duration than requested')
+  .option('--note <text>')
+  .action(wrap(accessApproveCommand));
+access
+  .command('deny')
+  .argument('<requestId>')
+  .option('--note <text>')
+  .action(wrap((id: string, opts: { note?: string }) => accessDecideCommand(id, 'deny', opts)));
+access
+  .command('cancel')
+  .description('Cancel your own pending request')
+  .argument('<requestId>')
+  .action(wrap((id: string) => accessDecideCommand(id, 'cancel')));
+access
+  .command('end')
+  .description('End approved access early (yours, or as an approver)')
+  .argument('<requestId>')
+  .option('--note <text>')
+  .action(wrap((id: string, opts: { note?: string }) => accessDecideCommand(id, 'revoke', opts)));
+access
+  .command('extend')
+  .description('Ask for more time on approved access (needs approval)')
+  .argument('<requestId>')
+  .requiredOption('-d, --duration <duration>', 'extra time, e.g. "2h"')
+  .option('--reason <text>')
+  .action(wrap(accessExtendCommand));
+access
+  .command('review')
+  .description('Review a break-glass request (acknowledge, or --revoke to end it)')
+  .argument('<requestId>')
+  .option('--revoke', 'end the access as part of the review')
+  .option('--note <text>')
+  .action(wrap(accessReviewBreakGlassCommand));
+const accessPolicy = access
+  .command('policy')
+  .description('Access request policies for the current project (admin)');
+accessPolicy.command('list').action(wrap(accessPolicyListCommand));
+accessPolicy
+  .command('set')
+  .description('Create or replace the policy for the project or one environment')
+  .option('-e, --env <environment>', 'one environment (default: whole project)')
+  .option('--max <duration>', 'longest grant a request may ask for, e.g. "8h" (default 7d)')
+  .option('--approvals <n>', 'approvals needed (default 1)')
+  .option('--approver <email...>', 'named approvers (default: any admin/owner)')
+  .option('--no-justification', 'do not require a reason')
+  .option('--break-glass', 'allow break-glass self-approval')
+  .option('--revoke-share-links', 'revoke share links created during the window when it ends')
+  .action(wrap(accessPolicySetCommand));
+accessPolicy.command('delete').argument('<policyId>').action(wrap(accessPolicyDeleteCommand));
 
 const tokens = program.command('tokens').description('Manage service tokens');
 tokens
