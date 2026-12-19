@@ -76,6 +76,12 @@ import {
   envProposalsCommand,
   envApproveCommand,
   envRejectCommand,
+  envHistoryCommand,
+  envSnapshotCreateCommand,
+  envSnapshotListCommand,
+  envSnapshotRmCommand,
+  envRestoreCommand,
+  envDiffAtCommand,
 } from './commands/env.js';
 import {
   dynamicCreateCommand,
@@ -672,10 +678,50 @@ env
   .action(wrap(envDuplicateCommand));
 env
   .command('diff')
+  .description('Diff two environments, or one environment now vs a past time/snapshot (--at/--snapshot)')
   .argument('<from>')
-  .argument('<to>')
+  .argument('[to]')
   .option('--reveal')
-  .action(wrap(envDiffCommand));
+  .option('--at <time>', 'compare <from> now with its state at this ISO time (or "2h" ago)')
+  .option('--snapshot <id>', 'compare <from> now with this snapshot')
+  .option('--recursive', 'with --at/--snapshot: include child sandboxes')
+  .action(
+    wrap((from: string, to: string | undefined, opts: { reveal?: boolean; at?: string; snapshot?: string; recursive?: boolean }) => {
+      if (opts.at || opts.snapshot) return envDiffAtCommand(from, opts);
+      if (!to) throw new Error('Give <to>, or --at/--snapshot to compare with the past.');
+      return envDiffCommand(from, to, opts);
+    })
+  );
+env
+  .command('history')
+  .description("Change feed for an environment's secrets")
+  .argument('<env>')
+  .option('--since <duration|iso>', 'e.g. 24h, 7d, or an ISO time')
+  .option('--limit <n>', 'max entries (default 200)')
+  .option('--recursive', 'include child sandboxes')
+  .action(wrap(envHistoryCommand));
+const snapshot = env.command('snapshot').description('Named point-in-time snapshots of an environment');
+snapshot
+  .command('create')
+  .argument('<env>')
+  .option('--name <name>')
+  .option('--include-children', 'also capture child sandboxes')
+  .action(wrap(envSnapshotCreateCommand));
+snapshot.command('list').argument('<env>').action(wrap(envSnapshotListCommand));
+snapshot.command('rm').argument('<env>').argument('<id>').action(wrap(envSnapshotRmCommand));
+env
+  .command('restore')
+  .description('Restore an environment to a past time or snapshot (prints a preview and asks first)')
+  .argument('<env>')
+  .option('--at <time>', 'ISO time, e.g. "2026-12-01T14:02Z", or relative "2h" ago')
+  .option('--snapshot <id>', 'snapshot id (see `vaultic env snapshot list`)')
+  .option('--keys <A,B>', 'restore only these keys')
+  .option('--remove-added', 'trash keys created after that point (default: keep them)')
+  .option('--recursive', 'also restore child sandboxes')
+  .option('--allow-pre-rotation', 'allow bringing back values a later rotation replaced')
+  .option('--dry-run', 'print the preview only')
+  .option('--yes', 'skip the confirmation prompt')
+  .action(wrap(envRestoreCommand));
 env
   .command('promote')
   .argument('<from>')

@@ -51,6 +51,7 @@ otherwise it defaults to `http://localhost:4000`.
 | Secrets | `secrets list/get/set/delete/history/rollback/rename/rotate/retire/substitute`, `secrets override set/clear`, `rotation-providers` |
 | Local file sync | `run`, `export`, `import`, `status`, `sync` |
 | Environments | `env list/create/duplicate/diff/promote/lock/unlock/proposals/approve/reject` |
+| Environment history & restore | `env history`, `env restore --at/--snapshot`, `env snapshot create/list/rm`, `env diff <env> --at` |
 | Workspace | `workspace invite/invites/revoke-invite/members/set-role/remove-member/accept-invite` |
 | Access grants | `access grant/list/revoke` (`access grant --expires 8h` for a temporary grant) |
 | Time-bound access requests | `access request/requests/approve/deny/cancel/end/extend/review`, `access policy list/set/delete` |

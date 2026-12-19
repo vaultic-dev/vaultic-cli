@@ -11,6 +11,7 @@ export * from './policy.js';
 export * from './dynamic-secrets.js';
 export * from './agent-proxy.js';
 export * from './access-requests.js';
+export * from './environment-snapshots.js';
 export * from './agent-approvals.js';
 export * from './validators.js';
 import { SecretTypeSchema, ValidationIssueSchema, SecretTypeMetadataSchema } from './validators.js';

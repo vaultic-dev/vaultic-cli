@@ -1,5 +1,17 @@
 import prompts from "prompts";
-import { SlugSchema, slugify, type Environment, type EnvironmentDiff, type PromoteEnvironmentResult } from "../shared/index.js";
+import {
+  SlugSchema,
+  slugify,
+  parseDurationMs,
+  type Environment,
+  type EnvironmentDiff,
+  type EnvironmentHistoryResponse,
+  type EnvironmentSnapshot,
+  type PromoteEnvironmentResult,
+  type RestoreEnvironmentResult,
+  type RestorePlanItem,
+  type RestorePreview,
+} from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig } from "../lib/project-config.js";
 import { projectBase } from "../lib/context.js";
@@ -204,4 +216,179 @@ export async function envRejectCommand(slug: string, proposalId: string) {
     `${projectBase(cfg)}/environments/${slug}/proposals/${proposalId}/reject`
   );
   console.log(`Rejected proposal ${proposalId}.`);
+}
+
+// ---------- history, snapshots & point-in-time restore (docs/feature/06-environment-snapshots.md) ----------
+
+/** "24h" / "7d" -> ISO time that long ago; an ISO timestamp passes through. */
+export function sinceToIso(since: string, now = new Date()): string {
+  if (/^\d{4}-\d{2}-\d{2}/.test(since)) {
+    const d = new Date(since);
+    if (Number.isNaN(d.getTime())) throw new Error(`Invalid time: "${since}"`);
+    return d.toISOString();
+  }
+  return new Date(now.getTime() - parseDurationMs(since)).toISOString();
+}
+
+/** Accepts an ISO timestamp ("2026-12-01T14:02Z") or a relative "2h" (that long ago). */
+export function atToIso(at: string, now = new Date()): string {
+  return sinceToIso(at, now);
+}
+
+function targetQuery(opts: { at?: string; snapshot?: string }): URLSearchParams {
+  if ((opts.at ? 1 : 0) + (opts.snapshot ? 1 : 0) !== 1) {
+    throw new Error("Give exactly one of --at <time> or --snapshot <id>.");
+  }
+  const q = new URLSearchParams();
+  if (opts.at) q.set("at", atToIso(opts.at));
+  if (opts.snapshot) q.set("snapshot", opts.snapshot);
+  return q;
+}
+
+export async function envHistoryCommand(slug: string, opts: { since?: string; limit?: string; recursive?: boolean } = {}) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const q = new URLSearchParams();
+  if (opts.since) q.set("from", sinceToIso(opts.since));
+  if (opts.limit) q.set("limit", opts.limit);
+  if (opts.recursive) q.set("recursive", "true");
+  const res = await api.get<EnvironmentHistoryResponse>(`${projectBase(cfg)}/environments/${slug}/history?${q}`);
+  if (res.windowStart) console.log(`(your plan shows changes since ${res.windowStart})`);
+  if (res.approximateBefore) console.log(`(before ${res.approximateBefore}, deletes/renames/metadata were not recorded)`);
+  if (res.entries.length === 0) {
+    console.log(`No changes in "${slug}" for this period.`);
+    return;
+  }
+  for (const e of res.entries) {
+    const what = e.changeType === "metadata" && e.fields?.length ? `metadata (${e.fields.join(", ")})` : e.changeType;
+    const version = e.version !== null ? `v${e.version}` : "";
+    const key = opts.recursive ? `${e.environmentSlug}/${e.key}` : e.key;
+    console.log(`${e.at}  ${key.padEnd(32)} ${what.padEnd(12)} ${version.padEnd(5)} ${e.actorLabel ?? "token/system"}`);
+  }
+  if (res.nextBefore) console.log(`… more: older than ${res.nextBefore} (use --limit)`);
+}
+
+export async function envSnapshotCreateCommand(slug: string, opts: { name?: string; includeChildren?: boolean } = {}) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const snap = await api.post<EnvironmentSnapshot>(`${projectBase(cfg)}/environments/${slug}/snapshots`, {
+    name: opts.name,
+    includeChildren: opts.includeChildren,
+  });
+  console.log(`Snapshot ${snap.id}${snap.name ? ` "${snap.name}"` : ""}: ${snap.itemCount} key(s) in ${snap.includedEnvironments.join(", ")}`);
+}
+
+export async function envSnapshotListCommand(slug: string) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const snaps = await api.get<EnvironmentSnapshot[]>(`${projectBase(cfg)}/environments/${slug}/snapshots`);
+  if (snaps.length === 0) {
+    console.log(`No snapshots for "${slug}".`);
+    return;
+  }
+  for (const s of snaps) {
+    const label = s.name ? `"${s.name}"` : `(${s.reason})`;
+    const extra = s.includedEnvironments.length > 1 ? `  +${s.includedEnvironments.length - 1} sandbox(es)` : "";
+    console.log(`${s.id}  ${s.takenAt}  ${label.padEnd(28)} ${String(s.itemCount).padStart(4)} key(s)${extra}`);
+  }
+}
+
+export async function envSnapshotRmCommand(slug: string, id: string) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  await api.delete(`${projectBase(cfg)}/environments/${slug}/snapshots/${id}`);
+  console.log(`Deleted snapshot ${id}.`);
+}
+
+/** Prints a restore preview; returns how many changes a restore would make. */
+export function printRestorePreview(p: RestorePreview): number {
+  const multi = p.environments.length > 1;
+  const name = (i: RestorePlanItem) => (multi ? `${i.environmentSlug}/${i.key}` : i.key);
+  const line = (label: string, items: RestorePlanItem[], fmt: (i: RestorePlanItem) => string = name) =>
+    console.log(`  ${label.padEnd(15)}${items.length ? items.map(fmt).join(", ") : "(none)"}`);
+  console.log(`Target: ${p.target.at}${p.target.snapshotId ? ` (snapshot ${p.target.snapshotName ?? p.target.snapshotId})` : ""}${multi ? `  [${p.environments.join(", ")}]` : ""}`);
+  line("changed:", p.changed, (i) => `${name(i)}${i.preRotation ? " [pre-rotation]" : ""}${i.metadataChanged.length ? ` (${i.metadataChanged.join("/")})` : ""}`);
+  line("deleted since:", p.removed);
+  line("renamed since:", p.renamed, (i) => `${i.currentKey} -> ${name(i)}`);
+  line(p.removeAddedKeys ? "added (trash):" : "added (kept):", p.added);
+  if (p.conflicts.length) line("conflicts:", p.conflicts, (i) => `${name(i)} (${i.reason})`);
+  if (p.unrecoverable.length) line("unrecoverable:", p.unrecoverable);
+  console.log(`  ${"unchanged:".padEnd(15)}${p.unchanged.length} key(s)`);
+  for (const w of p.warnings) console.log(`! ${w}`);
+  return p.changed.length + p.removed.length + p.renamed.length + (p.removeAddedKeys ? p.added.length : 0);
+}
+
+export async function envDiffAtCommand(slug: string, opts: { at?: string; snapshot?: string; recursive?: boolean }) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const q = targetQuery(opts);
+  if (opts.recursive) q.set("recursive", "true");
+  const preview = await api.get<RestorePreview>(`${projectBase(cfg)}/environments/${slug}/restore-preview?${q}`);
+  console.log(`Diff "${slug}" now vs then (values masked):`);
+  printRestorePreview(preview);
+}
+
+export async function envRestoreCommand(
+  slug: string,
+  opts: {
+    at?: string;
+    snapshot?: string;
+    keys?: string;
+    removeAdded?: boolean;
+    recursive?: boolean;
+    allowPreRotation?: boolean;
+    dryRun?: boolean;
+    yes?: boolean;
+  }
+) {
+  const cfg = requireProjectConfig();
+  const api = new ApiClient();
+  const base = `${projectBase(cfg)}/environments/${slug}`;
+  const q = targetQuery(opts);
+  const keys = opts.keys ? opts.keys.split(",").map((k) => k.trim()).filter(Boolean) : undefined;
+  if (keys?.length) q.set("keys", keys.join(","));
+  if (opts.removeAdded) q.set("removeAddedKeys", "true");
+  if (opts.recursive) q.set("recursive", "true");
+
+  const preview = await api.get<RestorePreview>(`${base}/restore-preview?${q}`);
+  const changes = printRestorePreview(preview);
+  if (opts.dryRun) return;
+  if (changes === 0) {
+    console.log(`"${slug}" already matches this point — nothing to restore.`);
+    return;
+  }
+  const preRotation = [...preview.changed, ...preview.removed, ...preview.renamed].filter((i) => i.preRotation);
+  if (preRotation.length > 0 && !opts.allowPreRotation) {
+    throw new Error(
+      `${preRotation.map((i) => i.key).join(", ")} would get back a value a later rotation replaced. ` +
+        `Re-run with --allow-pre-rotation, or leave them out with --keys.`
+    );
+  }
+  if (!opts.yes) {
+    const { proceed } = await prompts({
+      type: "confirm",
+      name: "proceed",
+      message: `Restore ${changes} change(s) in "${slug}"? (a pre-restore snapshot is taken first)`,
+      initial: false,
+    });
+    if (!proceed) {
+      console.log("Aborted.");
+      return;
+    }
+  }
+  const result = await api.post<RestoreEnvironmentResult>(`${base}/restore`, {
+    ...(q.get("at") ? { at: q.get("at") } : { snapshotId: opts.snapshot }),
+    keys,
+    removeAddedKeys: Boolean(opts.removeAdded),
+    recursive: Boolean(opts.recursive),
+    allowPreRotation: Boolean(opts.allowPreRotation),
+  });
+  if (result.status === "pending-approval") {
+    console.log(`"${slug}" is locked — change request ${result.proposalId} raised (see \`vaultic env proposals ${slug}\`).`);
+    return;
+  }
+  console.log(`Restored ${result.restoredKeys.length} key(s), removed ${result.removedKeys.length}.`);
+  for (const s of result.skipped) console.log(`  skipped ${s.environmentSlug}/${s.key}: ${s.reason}`);
+  for (const w of result.warnings) console.log(`! ${w}`);
+  console.log(`Undo: vaultic env restore ${slug} --snapshot ${result.preRestoreSnapshotId} --remove-added`);
 }

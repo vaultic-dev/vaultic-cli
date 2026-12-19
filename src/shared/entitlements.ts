@@ -28,6 +28,9 @@ export interface PlanEntitlements {
   maxEnvironmentsPerProject: number | null;
   /** How long AuditLogEntry rows are kept by the retention job for workspaces on this plan. */
   auditRetentionDays: number;
+  /** docs/feature/06-environment-snapshots.md — how far back environment history, state-at-T
+   *  and point-in-time restore may reach, in days. `null` = unlimited. */
+  environmentHistoryDays: number | null;
   features: {
     secretRotation: boolean;
     changeRequests: boolean;
@@ -68,6 +71,11 @@ export interface PlanEntitlements {
      *  keeps temporary access past its end. An admin setting `expiresAt` on a direct grant is
      *  not gated. */
     accessRequests: boolean;
+    /** Environment snapshots & point-in-time restore (docs/feature/06-environment-snapshots.md)
+     *  — gates creating a named snapshot and looking back past `environmentHistoryDays`.
+     *  Restoring within that window, and automatic pre-restore/pre-promote/pre-import snapshots,
+     *  work on every plan. */
+    environmentRestore: boolean;
   };
 }
 
@@ -99,6 +107,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     maxMembersPerWorkspace: 5,
     maxEnvironmentsPerProject: 3,
     auditRetentionDays: 30,
+    environmentHistoryDays: 7,
     features: {
       secretRotation: false,
       changeRequests: false,
@@ -113,6 +122,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       dynamicSecrets: false,
       agentProxy: false,
       accessRequests: false,
+      environmentRestore: false,
     },
   },
   TEAM: {
@@ -121,6 +131,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     maxMembersPerWorkspace: null,
     maxEnvironmentsPerProject: null,
     auditRetentionDays: 90,
+    environmentHistoryDays: null,
     features: {
       secretRotation: true,
       changeRequests: true,
@@ -135,6 +146,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       dynamicSecrets: true,
       agentProxy: true,
       accessRequests: true,
+      environmentRestore: true,
     },
   },
 };
