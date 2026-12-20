@@ -52,8 +52,9 @@ otherwise it defaults to `http://localhost:4000`.
 | Local file sync | `run`, `export`, `import`, `status`, `sync` |
 | Environments | `env list/create/duplicate/diff/promote/lock/unlock/proposals/approve/reject` |
 | Environment history & restore | `env history`, `env restore --at/--snapshot`, `env snapshot create/list/rm`, `env diff <env> --at` |
-| Workspace | `workspace invite/invites/revoke-invite/members/set-role/remove-member/accept-invite` |
-| Access grants | `access grant/list/revoke` (`access grant --expires 8h` for a temporary grant) |
+| Workspace | `workspace invite/invites/revoke-invite/members/set-role/remove-member/accept-invite` (`set-role <email> --custom <role>` for a custom role) |
+| Custom roles | `workspace roles list/show/permissions/create/delete` |
+| Access grants | `access grant/list/revoke` (`access grant --expires 8h` for a temporary grant, `--custom-role <role>` for a custom role) |
 | Time-bound access requests | `access request/requests/approve/deny/cancel/end/extend/review`, `access policy list/set/delete` |
 | Service tokens | `tokens create/list/revoke` |
 | Sharing | `share <key>` — one-time/limited-view unauthenticated link |

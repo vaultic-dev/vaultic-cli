@@ -192,6 +192,8 @@ export const EnvironmentStateEntrySchema = z.object({
   maskedValue: z.string().optional(),
   value: z.string().optional(),
   restricted: z.boolean().optional(),
+  /** docs/feature/08-custom-roles.md — the caller lacks `secrets.reveal`: no masked value */
+  valueHidden: z.boolean().optional(),
   /** null when metadata at that time is unknown (before history was kept) */
   metadata: z
     .object({

@@ -10,6 +10,7 @@ import {
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig } from "../lib/project-config.js";
 import { workspaceBase, projectBase } from "../lib/context.js";
+import { findCustomRole } from "./roles.js";
 
 type Member = { id: string; email: string };
 
@@ -31,19 +32,23 @@ export function formatRemaining(iso: string, now: Date = new Date()): string {
   return minutes <= 0 ? "expired" : `in ${formatDurationMinutes(minutes)}`;
 }
 
-export async function accessGrantCommand(email: string, opts: { role?: GrantRole; env?: string; expires?: string }) {
+export async function accessGrantCommand(
+  email: string,
+  opts: { role?: GrantRole; customRole?: string; env?: string; expires?: string }
+) {
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const member = await findMember(api, cfg.workspace, email);
+  const customRoleId = opts.customRole ? (await findCustomRole(api, cfg.workspace, opts.customRole)).id : undefined;
 
   const grant = await api.post<AccessGrant>(`${projectBase(cfg)}/access-grants`, {
     memberId: member.id,
     environmentSlug: opts.env,
-    role: opts.role ?? "developer",
+    ...(customRoleId ? { customRoleId } : { role: opts.role ?? "developer" }),
     ...(opts.expires ? { expiresAt: expiresAtFrom(opts.expires) } : {}),
   });
   console.log(
-    `Granted ${email} ${grant.role} on ${cfg.project}${grant.environmentSlug ? `/${grant.environmentSlug}` : " (whole project)"}` +
+    `Granted ${email} ${grant.customRoleName ?? grant.role} on ${cfg.project}${grant.environmentSlug ? `/${grant.environmentSlug}` : " (whole project)"}` +
       (grant.expiresAt ? `, expires ${grant.expiresAt}` : "")
   );
 }
@@ -58,7 +63,7 @@ export async function accessListCommand() {
   }
   for (const g of grants) {
     const expiry = g.expiresAt ? `expires ${formatRemaining(g.expiresAt)}` : "permanent";
-    console.log(`${g.id}  ${g.memberEmail}  ${g.role}  ${g.environmentSlug ?? "(whole project)"}  ${expiry}`);
+    console.log(`${g.id}  ${g.memberEmail}  ${g.customRoleName ?? g.role}  ${g.environmentSlug ?? "(whole project)"}  ${expiry}`);
   }
 }
 

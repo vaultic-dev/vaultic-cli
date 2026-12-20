@@ -133,6 +133,13 @@ import {
   workspaceAcceptInviteCommand,
 } from './commands/workspace.js';
 import {
+  rolesListCommand,
+  rolesShowCommand,
+  rolesPermissionsCommand,
+  rolesCreateCommand,
+  rolesDeleteCommand,
+} from './commands/roles.js';
+import {
   accessGrantCommand,
   accessListCommand,
   accessRevokeCommand,
@@ -786,12 +793,48 @@ workspace
 workspace
   .command('set-role')
   .argument('<email>')
-  .argument('<role>', '"owner" | "admin" | "developer" | "read-only"')
+  .argument('[role]', '"owner" | "admin" | "developer" | "read-only"')
+  .option('--custom <role>', 'assign a workspace custom role (name or id) to a developer/read-only member')
+  .option('--clear-custom', 'remove the member\'s custom role')
   .action(
-    wrap((email: string, role: 'owner' | 'admin' | 'developer' | 'read-only') =>
-      workspaceSetRoleCommand(email, role)
+    wrap(
+      (
+        email: string,
+        role: 'owner' | 'admin' | 'developer' | 'read-only' | undefined,
+        opts: { custom?: string; clearCustom?: boolean }
+      ) => workspaceSetRoleCommand(email, role, opts)
     )
   );
+const roles = workspace
+  .command('roles')
+  .description('Custom roles: named permission sets (docs/feature/08-custom-roles.md)');
+roles.command('list').description('List built-in and custom roles').action(wrap(rolesListCommand));
+roles
+  .command('show')
+  .argument('<role>', 'custom role name or id, or a built-in role')
+  .description('Show a role\'s permissions')
+  .action(wrap(rolesShowCommand));
+roles
+  .command('permissions')
+  .description('List every permission, its dependencies, and your own')
+  .action(wrap(rolesPermissionsCommand));
+roles
+  .command('create')
+  .requiredOption('--name <name>')
+  .option('--scope <scope>', '"project" (assigned on access grants) | "workspace" (assigned to members)', 'project')
+  .option('--perm <permissions>', 'comma-separated permissions (repeatable)', (val: string, prev: string[]) => [...prev, val], [] as string[])
+  .option('--description <text>')
+  .description('Create a custom role (Team plan)')
+  .action(
+    wrap((opts: { name: string; scope?: 'project' | 'workspace'; perm: string[]; description?: string }) =>
+      rolesCreateCommand(opts)
+    )
+  );
+roles
+  .command('delete')
+  .argument('<role>', 'custom role name or id')
+  .description('Delete an unassigned custom role')
+  .action(wrap(rolesDeleteCommand));
 workspace
   .command('remove-member')
   .argument('<email>')
@@ -811,6 +854,7 @@ access
   .command('grant')
   .argument('<email>')
   .option('-r, --role <role>', '"developer" | "read-only"', 'developer')
+  .option('--custom-role <role>', 'grant a project custom role (name or id) instead of --role')
   .option(
     '-e, --env <environment>',
     'scope the grant to a single environment (default: whole project)'
@@ -820,7 +864,7 @@ access
     wrap(
       (
         email: string,
-        opts: { role?: 'developer' | 'read-only'; env?: string; expires?: string }
+        opts: { role?: 'developer' | 'read-only'; customRole?: string; env?: string; expires?: string }
       ) => accessGrantCommand(email, opts)
     )
   );
@@ -1521,6 +1565,11 @@ function wrap<A extends unknown[]>(fn: (...args: A) => Promise<void> | void) {
       if (err instanceof ApiError) {
         const suggestion = err.details?.suggestion;
         console.error(`Error: ${err.message}`);
+        // docs/feature/08-custom-roles.md: name what the caller's role is missing.
+        if (typeof err.details?.missingPermission === 'string')
+          console.error(`  your role lacks "${err.details.missingPermission}" here; ask a workspace admin to change your role`);
+        if (Array.isArray(err.details?.missingPermissions))
+          console.error(`  you don't hold: ${(err.details.missingPermissions as string[]).join(', ')}`);
         if (typeof suggestion === 'string')
           console.error(`  suggestion: ${suggestion}`);
         process.exit(err.status === 401 ? 2 : 1);

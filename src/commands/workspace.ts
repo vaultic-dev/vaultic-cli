@@ -3,6 +3,7 @@ import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig } from "../lib/project-config.js";
 import { workspaceBase } from "../lib/context.js";
 import { webUrl } from "../lib/web-url.js";
+import { findCustomRole } from "./roles.js";
 
 export async function workspaceInviteCommand(email: string, opts: { role?: InviteRole }) {
   const cfg = requireProjectConfig();
@@ -41,7 +42,7 @@ export async function workspaceMembersCommand() {
   const api = new ApiClient();
   const members = await api.get<WorkspaceMember[]>(`${workspaceBase(cfg.workspace)}/members`);
   for (const m of members) {
-    console.log(`${m.id}  ${m.name} <${m.email}>  ${m.role}`);
+    console.log(`${m.id}  ${m.name} <${m.email}>  ${m.role}${m.customRoleName ? ` + ${m.customRoleName}` : ""}`);
   }
 }
 
@@ -55,12 +56,29 @@ async function findMemberByEmail(api: ApiClient, workspace: string, email: strin
   return member;
 }
 
-export async function workspaceSetRoleCommand(email: string, role: Role) {
+/** `role` sets the built-in role (and clears a custom role unless `--custom` is also given);
+ *  `--custom <role>` assigns a workspace-scope custom role to a developer/read-only member;
+ *  `--clear-custom` drops it. docs/feature/08-custom-roles.md */
+export async function workspaceSetRoleCommand(
+  email: string,
+  role: Role | undefined,
+  opts: { custom?: string; clearCustom?: boolean } = {}
+) {
+  if (!role && !opts.custom && !opts.clearCustom) throw new Error("Give a role, --custom <role> or --clear-custom.");
+  if (opts.custom && opts.clearCustom) throw new Error("--custom and --clear-custom can't be combined.");
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const member = await findMemberByEmail(api, cfg.workspace, email);
-  const updated = await api.patch<WorkspaceMember>(`${workspaceBase(cfg.workspace)}/members/${member.id}`, { role });
-  console.log(`${email} is now ${updated.role}`);
+  const customRoleId = opts.custom
+    ? (await findCustomRole(api, cfg.workspace, opts.custom)).id
+    : opts.clearCustom
+      ? null
+      : undefined;
+  const updated = await api.patch<WorkspaceMember>(`${workspaceBase(cfg.workspace)}/members/${member.id}`, {
+    ...(role ? { role } : {}),
+    ...(customRoleId !== undefined ? { customRoleId } : {}),
+  });
+  console.log(`${email} is now ${updated.role}${updated.customRoleName ? ` with custom role "${updated.customRoleName}"` : ""}`);
 }
 
 export async function workspaceRemoveMemberCommand(email: string) {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export * from './entitlements.js';
+export * from './permissions.js';
 import { PlanIdSchema } from './entitlements.js';
 export * from './cloud-sync.js';
 export * from './token-access.js';
@@ -227,6 +228,9 @@ export const WorkspaceMemberSchema = z.object({
   name: z.string(),
   role: RoleSchema,
   createdAt: z.string(),
+  /** workspace-scope custom role (docs/feature/08-custom-roles.md), if any */
+  customRoleId: z.string().nullable().optional(),
+  customRoleName: z.string().nullable().optional(),
 });
 export type WorkspaceMember = z.infer<typeof WorkspaceMemberSchema>;
 
@@ -294,7 +298,9 @@ export const CreateAccessGrantRequestSchema = z.object({
   memberId: z.string(),
   /** omit for a project-wide grant; set to scope the grant to one environment */
   environmentSlug: z.string().optional(),
-  role: GrantRoleSchema,
+  role: GrantRoleSchema.optional(),
+  /** project-scope custom role; replaces `role` */
+  customRoleId: z.string().optional(),
   /** ISO time the grant stops working; omit for a permanent grant. */
   expiresAt: z.string().datetime({ offset: true }).optional(),
 });
@@ -315,6 +321,8 @@ export const AccessGrantSchema = z.object({
   expiresAt: z.string().nullable(),
   /** the AccessRequest that produced this grant, if any */
   requestId: z.string().nullable(),
+  customRoleId: z.string().nullable().optional(),
+  customRoleName: z.string().nullable().optional(),
 });
 export type AccessGrant = z.infer<typeof AccessGrantSchema>;
 

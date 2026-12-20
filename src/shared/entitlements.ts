@@ -76,6 +76,10 @@ export interface PlanEntitlements {
      *  Restoring within that window, and automatic pre-restore/pre-promote/pre-import snapshots,
      *  work on every plan. */
     environmentRestore: boolean;
+    /** Custom roles (docs/feature/08-custom-roles.md) — gates creating a custom role. Built-in
+     *  roles work on every plan, and existing custom roles keep working (and can still be
+     *  edited, assigned and deleted) after a downgrade. */
+    customRoles: boolean;
   };
 }
 
@@ -123,6 +127,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       agentProxy: false,
       accessRequests: false,
       environmentRestore: false,
+      customRoles: false,
     },
   },
   TEAM: {
@@ -147,6 +152,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       agentProxy: true,
       accessRequests: true,
       environmentRestore: true,
+      customRoles: true,
     },
   },
 };
