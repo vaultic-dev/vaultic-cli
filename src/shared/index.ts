@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export * from './entitlements.js';
 export * from './permissions.js';
+export * from './audit-streams.js';
 import { PlanIdSchema } from './entitlements.js';
 export * from './cloud-sync.js';
 export * from './token-access.js';
@@ -1127,6 +1128,7 @@ export const WEBHOOK_EVENTS = [
   'access_request.denied',
   'access_request.break_glass',
   'access_grant.expired',
+  'audit_stream.failing',
 ] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 

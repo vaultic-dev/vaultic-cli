@@ -161,6 +161,16 @@ import {
   webhooksDeliveriesCommand,
 } from './commands/webhooks.js';
 import {
+  auditStreamsListCommand,
+  auditStreamsAddCommand,
+  auditStreamsTestCommand,
+  auditStreamsReplayCommand,
+  auditStreamsPauseCommand,
+  auditStreamsDeliveriesCommand,
+  auditStreamsRemoveCommand,
+  type AddStreamOptions,
+} from './commands/audit-streams.js';
+import {
   pushGithubCommand,
   pushVercelCommand,
   pushAwsSecretsManagerCommand,
@@ -1457,6 +1467,63 @@ webhooks
   .command('deliveries')
   .argument('<id>')
   .action(wrap(webhooksDeliveriesCommand));
+
+const auditStreams = program
+  .command('audit-streams')
+  .description('Stream the audit log to a SIEM or storage (docs/feature/09-audit-log-streaming.md)');
+auditStreams.command('list').description('List streams with status and lag').action(wrap(auditStreamsListCommand));
+auditStreams
+  .command('add')
+  .description('Add a stream (Team plan, workspace owners). Secrets come from stdin or a file, never flags.')
+  .requiredOption('--kind <kind>', 'https | splunk-hec | datadog | s3 | syslog | azure-sentinel | sumo-logic')
+  .option('--name <name>')
+  .option('--url <url>', 'https / splunk-hec: endpoint URL')
+  .option('--index <index>', 'splunk-hec: index')
+  .option('--sourcetype <sourcetype>', 'splunk-hec: source type (default vaultic:audit)')
+  .option('--site <site>', 'datadog: site, e.g. datadoghq.eu')
+  .option('--service <service>', 'datadog: service (default vaultic)')
+  .option('--tags <tags>', 'datadog: comma-separated key:value tags')
+  .option('--bucket <bucket>', 's3: bucket')
+  .option('--region <region>', 's3: region')
+  .option('--prefix <prefix>', 's3: key prefix')
+  .option('--endpoint <url>', 's3: custom S3-compatible endpoint; azure-sentinel: data collection endpoint')
+  .option('--role-arn <arn>', 's3: assume this role instead of using access keys')
+  .option('--host <host>', 'syslog: collector host')
+  .option('--port <port>', 'syslog: TLS port (default 6514)')
+  .option('--format <format>', 'syslog: rfc5424 | cef')
+  .option('--ca-file <file>', 'syslog: PEM CA bundle for a private CA')
+  .option('--tenant-id <id>', 'azure-sentinel: Entra tenant id')
+  .option('--client-id <id>', 'azure-sentinel: app (client) id')
+  .option('--dcr-id <id>', 'azure-sentinel: DCR immutable id')
+  .option('--stream-name <name>', 'azure-sentinel: stream, e.g. Custom-VaulticAudit_CL')
+  .option('--category <category>', 'sumo-logic: source category')
+  .option('--token-stdin', 'read the secret from stdin (HEC token, Datadog API key, Sentinel client secret, Sumo URL, HTTPS bearer)')
+  .option('--credentials-file <file>', 'JSON credentials, e.g. {"accessKeyId":"…","secretAccessKey":"…"} for s3')
+  .option('--actions <actions>', 'only these actions or prefixes, comma-separated (e.g. secret.,member.)')
+  .option('--sources <sources>', 'only these sources: ui,cli,api,token,mcp')
+  .option('--ip <mode>', 'include | hash | drop', 'include')
+  .option('--no-actor-email', 'remove user emails from events')
+  .option('--no-workload-claims', 'remove workload identity claims from events')
+  .option('--start <from>', 'now | earliest | ISO date', 'now')
+  .action(wrap((opts: AddStreamOptions) => auditStreamsAddCommand(opts)));
+auditStreams.command('test').argument('<stream>', 'name or id').description('Send one test event').action(wrap(auditStreamsTestCommand));
+auditStreams
+  .command('replay')
+  .argument('<stream>', 'name or id')
+  .requiredOption('--from <date>', 'ISO date, or "earliest"')
+  .description('Resend events from a point in time')
+  .action(wrap((stream: string, opts: { from: string }) => auditStreamsReplayCommand(stream, opts)));
+auditStreams
+  .command('pause')
+  .argument('<stream>', 'name or id')
+  .action(wrap((stream: string) => auditStreamsPauseCommand(stream, true)));
+auditStreams
+  .command('resume')
+  .argument('<stream>', 'name or id')
+  .description('Resume a paused stream, or retry a failing one now')
+  .action(wrap((stream: string) => auditStreamsPauseCommand(stream, false)));
+auditStreams.command('deliveries').argument('<stream>', 'name or id').action(wrap(auditStreamsDeliveriesCommand));
+auditStreams.command('remove').argument('<stream>', 'name or id').action(wrap(auditStreamsRemoveCommand));
 
 const push = program
   .command('push')

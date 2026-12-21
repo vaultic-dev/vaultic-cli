@@ -31,6 +31,9 @@ export interface PlanEntitlements {
   /** docs/feature/06-environment-snapshots.md — how far back environment history, state-at-T
    *  and point-in-time restore may reach, in days. `null` = unlimited. */
   environmentHistoryDays: number | null;
+  /** docs/feature/09-audit-log-streaming.md — audit log streams per workspace. Only checked when
+   *  creating a stream (the `auditStreaming` feature flag is checked first). `null` = unlimited. */
+  maxAuditStreams: number | null;
   features: {
     secretRotation: boolean;
     changeRequests: boolean;
@@ -80,6 +83,10 @@ export interface PlanEntitlements {
      *  roles work on every plan, and existing custom roles keep working (and can still be
      *  edited, assigned and deleted) after a downgrade. */
     customRoles: boolean;
+    /** Audit log streaming to a SIEM (docs/feature/09-audit-log-streaming.md) — gates creating
+     *  and updating a stream. Existing streams keep delivering after a downgrade and can still be
+     *  paused, replayed, tested and deleted. */
+    auditStreaming: boolean;
   };
 }
 
@@ -112,6 +119,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     maxEnvironmentsPerProject: 3,
     auditRetentionDays: 30,
     environmentHistoryDays: 7,
+    maxAuditStreams: 0,
     features: {
       secretRotation: false,
       changeRequests: false,
@@ -128,6 +136,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       accessRequests: false,
       environmentRestore: false,
       customRoles: false,
+      auditStreaming: false,
     },
   },
   TEAM: {
@@ -137,6 +146,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     maxEnvironmentsPerProject: null,
     auditRetentionDays: 90,
     environmentHistoryDays: null,
+    maxAuditStreams: 5,
     features: {
       secretRotation: true,
       changeRequests: true,
@@ -153,6 +163,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       accessRequests: true,
       environmentRestore: true,
       customRoles: true,
+      auditStreaming: true,
     },
   },
 };

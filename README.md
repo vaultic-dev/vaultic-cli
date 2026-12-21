@@ -59,6 +59,7 @@ otherwise it defaults to `http://localhost:4000`.
 | Service tokens | `tokens create/list/revoke` |
 | Sharing | `share <key>` — one-time/limited-view unauthenticated link |
 | Webhooks | `webhooks create/list/delete/deliveries` |
+| Audit streaming | `audit-streams list/add/test/replay/pause/resume/deliveries/remove` (Splunk HEC, Datadog, S3, syslog/TLS, Sentinel, Sumo Logic, HTTPS) |
 | Third-party push | `push github`, `push vercel` |
 | Git integration | `git-integration setup/show/remove` — ephemeral preview environments |
 
