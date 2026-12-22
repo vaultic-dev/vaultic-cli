@@ -30,6 +30,13 @@ import {
   agentSessionsListCommand,
 } from './commands/agents.js';
 import {
+  rotationProvidersCommand,
+  secretsRotationSetCommand,
+  secretsRotationShowCommand,
+  secretsRotationUnsetCommand,
+  secretsRotationRunCommand,
+} from './commands/rotation.js';
+import {
   proxyServiceCreateCommand,
   proxyServiceListCommand,
   proxyServiceSetDisabledCommand,
@@ -52,7 +59,6 @@ import {
   secretsOverrideClearCommand,
   secretsRotateCommand,
   secretsRetireCommand,
-  rotationProvidersCommand,
   secretsSubstituteCommand,
   type SecretsSubstituteOptions,
   secretsSearchByValueCommand,
@@ -535,6 +541,10 @@ secrets
     'the provider the secret was rotated with (must match)'
   )
   .option(
+    '--force',
+    "retire even though a known consumer hasn't confirmed the new value yet"
+  )
+  .option(
     '--role <role>',
     '[postgres/mysql/redis] role/user that was rotated (must match the rotation)'
   )
@@ -582,8 +592,57 @@ secrets
 
 program
   .command('rotation-providers')
-  .description('List available `secrets rotate --provider` plugins')
+  .description("List the server's rotation providers, their value formats and options")
+  .option('--json', 'machine-readable output (the full catalog)')
   .action(wrap(rotationProvidersCommand));
+
+const collectOption = (val: string, prev: Record<string, string>) => {
+  const idx = val.indexOf('=');
+  if (idx === -1) throw new Error(`--option expects key=value, got "${val}"`);
+  prev[val.slice(0, idx)] = val.slice(idx + 1);
+  return prev;
+};
+
+const rotation = secrets
+  .command('rotation')
+  .description('Store how a secret is rotated: provider, options and schedule');
+rotation
+  .command('set')
+  .description('Create or replace the rotation config of a secret')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .requiredOption('--provider <name>', 'rotation provider (see `rotation-providers`)')
+  .option(
+    '--option <key=value>',
+    'provider option (repeatable). Credentials: =@stdin or =@file:<path>. Omitted credentials keep their stored value',
+    collectOption,
+    {} as Record<string, string>
+  )
+  .option('--every <interval>', 'rotate on a schedule, e.g. "45m", "12h", "30d" (omit for manual only)')
+  .option('--auto-retire', 'retire the previous credential automatically after --grace')
+  .option('--grace <duration>', 'wait before the automatic retire, e.g. "1h" (default 1h)')
+  .option('--acknowledge-cutover', 'schedule a provider that cuts the old credential over (causes downtime)')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsRotationSetCommand));
+rotation
+  .command('show')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsRotationShowCommand));
+rotation
+  .command('unset')
+  .description('Remove the rotation config and its stored credentials')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .action(wrap(secretsRotationUnsetCommand));
+rotation
+  .command('run')
+  .description('Rotate now with the stored config (execute, store, schedule retire)')
+  .argument('<key>')
+  .option('-e, --env <environment>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(secretsRotationRunCommand));
 
 const override = secrets
   .command('override')

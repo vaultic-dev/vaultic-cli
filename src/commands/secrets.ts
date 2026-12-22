@@ -29,7 +29,8 @@ import {
 } from '../lib/project-config.js';
 import { envBase, workspaceBase } from '../lib/context.js';
 import { secretLifecycleStatus } from '../lib/secret-lifecycle.js';
-import { getRotationPlugin, listRotationPlugins } from '../rotation/index.js';
+import { getRotationPlugin } from '../rotation/index.js';
+import { resolveOptionValues } from './rotation.js';
 import { renderTemplate } from '../lib/template.js';
 
 function readStdin(): Promise<string> {
@@ -379,17 +380,18 @@ export interface SecretsRotateOptions {
  * account they're targeting — passing `--role` to one and not the other would otherwise leave
  * the wrong credential live.
  */
-function providerOptions(opts: {
+async function providerOptions(opts: {
   role?: string;
   adminConnString?: string;
   newPassword?: string;
   option?: Record<string, string>;
-}): Record<string, string | undefined> {
+}): Promise<Record<string, string | undefined>> {
   const options: Record<string, string | undefined> = { ...opts.option };
   if (opts.role !== undefined) options.role = opts.role;
   if (opts.adminConnString !== undefined) options.adminConnString = opts.adminConnString;
   if (opts.newPassword !== undefined) options.newPassword = opts.newPassword;
-  return options;
+  // `--option adminKey=@stdin` / `=@file:<path>` keep credentials out of argv.
+  return resolveOptionValues(options);
 }
 
 export async function secretsRotateCommand(
@@ -420,7 +422,7 @@ export async function secretsRotateCommand(
     const plugin = getRotationPlugin(opts.provider);
     const result = await plugin.rotate({
       key,
-      options: providerOptions(opts),
+      options: await providerOptions(opts),
       api,
       envBase: envBase(cfg, env),
     });
@@ -477,6 +479,8 @@ export interface SecretsRetireOptions {
   role?: string;
   adminConnString?: string;
   option?: Record<string, string>;
+  /** retire even though a known consumer hasn't confirmed the new value */
+  force?: boolean;
 }
 
 /**
@@ -508,21 +512,16 @@ export async function secretsRetireCommand(
 
   const result = await plugin.retire({
     key,
-    options: providerOptions(opts),
+    options: await providerOptions(opts),
     api,
     envBase: envBase(cfg, env),
+    force: opts.force,
   });
   console.log(result.summary);
   console.log(
     `Retired the previous credential for ${key} in ${env}. ` +
       `'vaultic secrets get ${key} --previous' now returns 410 Gone.`
   );
-}
-
-export function rotationProvidersCommand() {
-  for (const plugin of listRotationPlugins()) {
-    console.log(`${plugin.name}\n  ${plugin.describe()}\n`);
-  }
 }
 
 export interface SecretsSetOptions {

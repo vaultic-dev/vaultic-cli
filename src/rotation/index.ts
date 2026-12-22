@@ -1,34 +1,26 @@
-import { postgresRotationPlugin } from "./postgres.js";
-import { mysqlRotationPlugin } from "./mysql.js";
-import { redisRotationPlugin } from "./redis.js";
-import { awsIamRotationPlugin } from "./aws-iam.js";
-import { genericWebhookRotationPlugin } from "./webhook.js";
-import { cloudflareRotationPlugin } from "./cloudflare.js";
-import { gitlabRotationPlugin } from "./gitlab.js";
-import type { RotationPlugin } from "./types.js";
+import type { RotationProviderDescriptor, RotationProvidersResponse } from '../shared/index.js';
+import type { ApiClient } from '../lib/api.js';
+import { serverExecutedPlugin } from './server-executed.js';
+import type { RotationPlugin } from './types.js';
 
-export * from "./types.js";
+export * from './types.js';
 
-const PLUGINS: RotationPlugin[] = [
-  postgresRotationPlugin,
-  mysqlRotationPlugin,
-  redisRotationPlugin,
-  awsIamRotationPlugin,
-  genericWebhookRotationPlugin,
-  cloudflareRotationPlugin,
-  gitlabRotationPlugin,
-];
-
+/**
+ * Every rotation provider runs server-side, so the CLI keeps no provider list of its own: any
+ * `--provider` name is relayed, and the server (which owns the catalog, `GET /rotation/providers`)
+ * refuses one it doesn't know with the list of what it does support. A CLI older or newer than
+ * the server therefore never hides a provider the server has
+ * (docs/feature/10-more-rotation-providers.md).
+ */
 export function getRotationPlugin(name: string): RotationPlugin {
-  const plugin = PLUGINS.find((p) => p.name === name);
-  if (!plugin) {
-    throw new Error(
-      `Unknown rotation provider "${name}". Available: ${PLUGINS.map((p) => p.name).join(", ")}.`
-    );
+  if (!name || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new Error(`Invalid rotation provider name "${name}". Run 'vaultic rotation-providers' to list them.`);
   }
-  return plugin;
+  return serverExecutedPlugin(name);
 }
 
-export function listRotationPlugins(): RotationPlugin[] {
-  return PLUGINS;
+/** The server's rotation template catalog. */
+export async function fetchRotationProviders(api: ApiClient): Promise<RotationProviderDescriptor[]> {
+  const res = await api.get<RotationProvidersResponse>('/rotation/providers');
+  return res.providers;
 }

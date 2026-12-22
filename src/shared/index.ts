@@ -3,6 +3,7 @@ import { z } from 'zod';
 export * from './entitlements.js';
 export * from './permissions.js';
 export * from './audit-streams.js';
+export * from './rotation-configs.js';
 import { PlanIdSchema } from './entitlements.js';
 export * from './cloud-sync.js';
 export * from './token-access.js';
@@ -1106,6 +1107,7 @@ export const WEBHOOK_EVENTS = [
   'secret.expiring',
   'secret.expired',
   'secret.rotation_due',
+  'secret.rotation_failed',
   'environment.created',
   'environment.duplicated',
   'environment.promoted',

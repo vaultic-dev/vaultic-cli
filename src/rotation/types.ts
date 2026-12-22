@@ -11,9 +11,7 @@
  * concerns, and means only the server ever needs network access or credentials to reach the
  * target system — not every machine running the CLI.
  *
- * GitHub fine-grained/classic PAT rotation was considered and deliberately left out: GitHub's
- * API has no endpoint to create a new PAT (only list/revoke), so there's no real "new value" a
- * plugin could produce — see docs/integrations/rotation-providers.mdx.
+ * The provider list lives on the server (`GET /rotation/providers`), not here.
  */
 
 export interface RotationContext {
@@ -25,6 +23,8 @@ export interface RotationContext {
   api: import('../lib/api.js').ApiClient;
   /** `/workspaces/:ws/projects/:project/environments/:env` base path for the current context */
   envBase: string;
+  /** retire only: retire even though a known consumer hasn't confirmed the new value */
+  force?: boolean;
 }
 
 export interface RotationResult {
@@ -54,8 +54,6 @@ export interface RetirementResult {
 export interface RotationPlugin {
   /** provider id, as passed to `--provider <name>` */
   name: string;
-  /** human-readable description of what this plugin does and what options it accepts */
-  describe(): string;
   /** performs the rotation against the external system and returns the new value */
   rotate(ctx: RotationContext): Promise<RotationResult>;
   /**

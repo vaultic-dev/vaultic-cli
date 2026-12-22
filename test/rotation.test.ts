@@ -1,16 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { postgresRotationPlugin } from '../src/rotation/postgres.js';
-import { mysqlRotationPlugin } from '../src/rotation/mysql.js';
-import { redisRotationPlugin } from '../src/rotation/redis.js';
-import { awsIamRotationPlugin } from '../src/rotation/aws-iam.js';
-import { genericWebhookRotationPlugin } from '../src/rotation/webhook.js';
-import { cloudflareRotationPlugin } from '../src/rotation/cloudflare.js';
-import { gitlabRotationPlugin } from '../src/rotation/gitlab.js';
-import {
-  getRotationPlugin,
-  listRotationPlugins,
-} from '../src/rotation/index.js';
+import { getRotationPlugin, fetchRotationProviders } from '../src/rotation/index.js';
 import { ApiClient } from '../src/lib/api.js';
+import { resolveOptionValues, buildRotationConfigBody, describeProvider } from '../src/commands/rotation.js';
+
+const postgresRotationPlugin = getRotationPlugin('postgres');
 
 // The postgres plugin never connects to a database itself anymore — it POSTs to the Vaultic
 // API's `/secrets/:key/rotate/execute`, which resolves the current secret and performs the
@@ -197,42 +190,80 @@ describe('postgres rotation plugin (calls the API, never touches a database dire
 });
 
 describe('rotation plugin registry', () => {
-  it('lists every implemented provider', () => {
-    const names = listRotationPlugins().map(p => p.name);
-    expect(names).toEqual([
-      'postgres',
-      'mysql',
-      'redis',
-      'aws-iam',
-      'generic-webhook',
-      'cloudflare',
-      'gitlab',
-    ]);
-  });
-
-  it('throws a clear error for an unknown provider', () => {
-    expect(() => getRotationPlugin('nope')).toThrow(
-      /Unknown rotation provider/
-    );
-    expect(() => getRotationPlugin('stripe')).toThrow(
-      /Unknown rotation provider/
-    );
-    expect(() => getRotationPlugin('github-pat')).toThrow(
-      /Unknown rotation provider/
-    );
-  });
-
-  it('every plugin describes itself with non-empty text', () => {
-    for (const plugin of listRotationPlugins()) {
-      expect(plugin.describe().length).toBeGreaterThan(20);
+  it('relays any well-formed provider name to the server, which owns the catalog', () => {
+    for (const name of ['postgres', 'sqlserver', 'openai-project-key', 'okta-client-secret']) {
+      expect(getRotationPlugin(name).name).toBe(name);
     }
+    expect(() => getRotationPlugin('Bad Name')).toThrow(/Invalid rotation provider name/);
+  });
+
+  it('reads the catalog from GET /rotation/providers', async () => {
+    let capturedUrl: string | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        capturedUrl = url;
+        return new Response(
+          JSON.stringify({
+            providers: [
+              {
+                name: 'openai-project-key',
+                displayName: 'OpenAI project API key',
+                category: 'saas-api-key',
+                description: 'Creates a project service account.',
+                valueFormat: { kind: 'json', example: '{"projectId":"proj_..."}' },
+                options: [{ name: 'adminKey', required: true, secret: true, description: 'Admin key.' }],
+                previousCredential: 'retained',
+                supportsExecute: true,
+                supportsRetire: true,
+                gatewayCapable: true,
+                minIntervalMinutes: 60,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      })
+    );
+    const providers = await fetchRotationProviders(new ApiClient({ serverUrl: 'https://vaultic.test', token: 't' }));
+    expect(capturedUrl).toBe('https://vaultic.test/rotation/providers');
+    expect(describeProvider(providers[0]!)).toMatch(/--option adminKey=… \(required, credential\)/);
+    vi.unstubAllGlobals();
   });
 });
 
-// Every non-postgres provider is the same thin "POST to /rotate/execute" shape (see
-// server-executed.ts) — postgres's dedicated describe block above already covers that shape in
-// detail, so this just confirms each new plugin wires its own name/options through correctly.
-describe('server-executed rotation plugins (mysql, redis, aws-iam, generic-webhook, cloudflare, gitlab)', () => {
+describe('rotation option values', () => {
+  it('reads @stdin and @file: values, at most one from stdin', async () => {
+    const io = { readStdin: async () => 'from-stdin\n', readFile: (p: string) => `file:${p}\n` };
+    expect(await resolveOptionValues({ adminKey: '@stdin', pem: '@file:/k.pem', role: 'app' }, io)).toEqual({
+      adminKey: 'from-stdin',
+      pem: 'file:/k.pem',
+      role: 'app',
+    });
+    await expect(resolveOptionValues({ a: '@stdin', b: '@stdin' }, io)).rejects.toThrow(/Only one option/);
+  });
+
+  it('builds the rotation config body from flags', () => {
+    expect(
+      buildRotationConfigBody(
+        { provider: 'openai-project-key', every: '30d', grace: '2h', autoRetire: true },
+        { adminKey: 'k', name: undefined }
+      )
+    ).toEqual({
+      provider: 'openai-project-key',
+      options: { adminKey: 'k' },
+      intervalMinutes: 43200,
+      autoRetire: true,
+      graceMinutes: 120,
+    });
+    expect(buildRotationConfigBody({ provider: 'postgres', acknowledgeCutover: true, every: '1d' }, {})).toMatchObject({
+      intervalMinutes: 1440,
+      acknowledgeCutover: true,
+    });
+  });
+});
+
+describe('server-executed rotation plugins', () => {
   const api = new ApiClient({
     serverUrl: 'https://vaultic.test',
     token: 'test-token',
@@ -244,25 +275,12 @@ describe('server-executed rotation plugins (mysql, redis, aws-iam, generic-webho
   });
 
   it.each([
-    { plugin: mysqlRotationPlugin, name: 'mysql', options: { role: 'app', host: '%' } },
-    { plugin: redisRotationPlugin, name: 'redis', options: { role: 'app' } },
-    { plugin: awsIamRotationPlugin, name: 'aws-iam', options: { region: 'us-west-2' } },
-    {
-      plugin: genericWebhookRotationPlugin,
-      name: 'generic-webhook',
-      options: { endpoint: 'https://example.com/hook', secret: 'whsec_x' },
-    },
-    {
-      plugin: cloudflareRotationPlugin,
-      name: 'cloudflare',
-      options: {},
-    },
-    {
-      plugin: gitlabRotationPlugin,
-      name: 'gitlab',
-      options: { gitlabUrl: 'https://gitlab.example.com' },
-    },
-  ])('$name POSTs its name and options to /secrets/:key/rotate/execute', async ({ plugin, name, options }) => {
+    { name: 'mysql', options: { role: 'app', host: '%' } },
+    { name: 'sqlserver', options: { role: 'app' } },
+    { name: 'mongodb-atlas', options: { groupId: 'g' } },
+    { name: 'openai-project-key', options: { adminKey: 'k' } },
+    { name: 'gitlab', options: { gitlabUrl: 'https://gitlab.example.com' } },
+  ])('$name POSTs its name and options to /secrets/:key/rotate/execute', async ({ name, options }) => {
     let capturedUrl: string | undefined;
     let capturedBody: unknown;
     vi.stubGlobal(
@@ -277,11 +295,29 @@ describe('server-executed rotation plugins (mysql, redis, aws-iam, generic-webho
       })
     );
 
-    const result = await plugin.rotate({ key: 'THE_KEY', options, api, envBase });
+    const result = await getRotationPlugin(name).rotate({ key: 'THE_KEY', options, api, envBase });
 
     expect(capturedUrl).toBe(`https://vaultic.test${envBase}/secrets/THE_KEY/rotate/execute`);
     expect(capturedBody).toEqual({ provider: name, options });
     expect(result.newValue).toBe('new-value');
     expect(result.summary).toBe(`rotated via ${name}`);
+  });
+
+  it('sends force on retire only when asked', async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        bodies.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ summary: 'retired' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      })
+    );
+    const plugin = getRotationPlugin('sendgrid');
+    await plugin.retire!({ key: 'K', options: {}, api, envBase });
+    await plugin.retire!({ key: 'K', options: {}, api, envBase, force: true });
+    expect(bodies).toEqual([
+      { provider: 'sendgrid', options: {} },
+      { provider: 'sendgrid', options: {}, force: true },
+    ]);
   });
 });
