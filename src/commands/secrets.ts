@@ -818,9 +818,7 @@ export async function secretsSubstituteCommand(
   const source = templatePath
     ? readFileSync(templatePath, 'utf8')
     : await readStdin();
-  const secrets = await api.get<Record<string, string>>(
-    `${envBase(cfg, env)}/export`
-  );
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "substitute");
   const rendered = renderTemplate(source, secrets);
 
   if (opts.output) {

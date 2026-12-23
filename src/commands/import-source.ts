@@ -182,7 +182,7 @@ export async function buildPlan(
     }
 
     const existingValues: Record<string, string> = projectExists && environmentExists
-      ? await api.get<Record<string, string>>(`${envPath(workspace, project, environment)}/export`)
+      ? await api.exportEnvironment(envPath(workspace, project, environment), "import")
       : {};
 
     const renames: Array<{ from: string; to: string }> = [];

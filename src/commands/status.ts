@@ -30,7 +30,7 @@ export async function statusCommand(opts: { env?: string }) {
   console.log(`On environment "${env}" (${cfg.workspace}/${cfg.project})`);
 
   const api = new ApiClient();
-  const server = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const server = await api.exportEnvironment(envBase(cfg, env), "status");
   const secrets = await api.get<SecretSummary[]>(`${envBase(cfg, env)}/secrets`);
   const warnings = lifecycleWarnings(secrets);
 

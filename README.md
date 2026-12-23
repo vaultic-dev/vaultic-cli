@@ -34,6 +34,7 @@ vaultic secrets list               # masked by default
 vaultic secrets list --reveal      # explicit reveal, audited separately from list/read
 
 vaultic run -- printenv FOO        # injects secrets as env vars into the subprocess -> "bar"
+vaultic run --mount .env -- npm run dev   # also serves .env from memory, never written to disk
 vaultic export                     # writes .env (dotenv format) with a checksum header
 vaultic status                     # compares local .env vs the server
 vaultic sync                       # pulls latest values, regenerates .env, runs post_sync hook
@@ -49,7 +50,7 @@ otherwise it defaults to `http://localhost:4000`.
 | Auth | `login`, `logout`, `whoami` |
 | Project setup | `init` (writes `.vaultic.yaml`) |
 | Secrets | `secrets list/get/set/delete/history/rollback/rename/rotate/retire/substitute`, `secrets override set/clear`, `rotation-providers` |
-| Local file sync | `run`, `export`, `import`, `status`, `sync` |
+| Local file sync | `run`, `mount`, `export`, `import`, `status`, `sync` |
 | Environments | `env list/create/duplicate/diff/promote/lock/unlock/proposals/approve/reject` |
 | Environment history & restore | `env history`, `env restore --at/--snapshot`, `env snapshot create/list/rm`, `env diff <env> --at` |
 | Workspace | `workspace invite/invites/revoke-invite/members/set-role/remove-member/accept-invite` (`set-role <email> --custom <role>` for a custom role) |

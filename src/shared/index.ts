@@ -662,6 +662,9 @@ export const AuditLogEntrySchema = z.object({
   /** Set only on `secrets.imported` entries written by `vaultic import <source>` (e.g.
    *  "import:doppler") — see docs/features/migration-importers.md. */
   importSource: z.string().nullable(),
+  /** Set only on `environment.exported` entries: what the CLI fetched the values for (`run`,
+   *  `mount`, `export`, …). Self-reported by the client. */
+  client: z.string().nullable(),
   createdAt: z.string(),
 });
 export type AuditLogEntry = z.infer<typeof AuditLogEntrySchema>;
@@ -1311,6 +1314,17 @@ export const ProjectConfigSchema = z.object({
       /** appsettings format only: reserved for a future PascalCase-per-segment key transform —
        *  v1 always preserves keys as-is (uppercase), see docs/features/dotnet-appsettings-export.md */
       pascal_case: z.boolean().default(false),
+    })
+    .partial()
+    .optional(),
+  /** Defaults for `vaultic run --mount` and `vaultic mount`. */
+  mount: z
+    .object({
+      path: z.string().min(1).default('.env'),
+      format: z.enum(['dotenv', 'json', 'yaml', 'shell']),
+      /** the mount disappears after this many reads; null = no limit */
+      max_reads: z.number().int().positive().nullable(),
+      backend: z.enum(['pipe', 'fuse']),
     })
     .partial()
     .optional(),

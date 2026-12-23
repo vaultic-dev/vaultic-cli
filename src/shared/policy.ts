@@ -33,6 +33,7 @@ export const PolicyRuleTypeSchema = z.enum([
   'require_visibility',
   'forbid_share_links',
   'forbid_cloud_sync',
+  'forbid_plaintext_export',
   'require_approvals',
   'require_tags',
 ]);
@@ -99,6 +100,14 @@ export const PolicyRuleSchema = z.discriminatedUnion('type', [
     type: z.literal('forbid_cloud_sync'),
     targets: z.array(z.enum(CLOUD_SYNC_TARGETS)).min(1).optional(),
   }),
+  /** Secrets in scope may not be written out as plaintext by the CLI (`vaultic export`,
+   *  `vaultic sync`, `vaultic secrets substitute`); `vaultic run` and `vaultic mount` still work.
+   *  Evaluated on `GET .../export`, from the self-reported `x-vaultic-client` header, so this
+   *  steers people away from plaintext files rather than stopping a determined caller who
+   *  already holds `secrets.export`. */
+  z.object({
+    type: z.literal('forbid_plaintext_export'),
+  }),
   /** A change proposal in scope needs at least `count` approvals; `distinctApprovers: true`
    *  additionally requires them to be different users (rejects the same admin approving twice
    *  under two different proposals as a rubber stamp — see the data model, which records one
@@ -121,6 +130,16 @@ export type PolicyRule = z.infer<typeof PolicyRuleSchema>;
 
 /** A policy with zero rules would never fire — never what anyone means when creating one. */
 export const PolicyRulesSchema = z.array(PolicyRuleSchema).min(1).max(20);
+
+// ---------- Export clients (`x-vaultic-client`) ----------
+
+/** What the CLI is about to do with the values it asks `GET .../export` for. Recorded as `client`
+ *  on the `environment.exported` audit entry and used by `forbid_plaintext_export`. */
+export const EXPORT_CLIENTS = ['run', 'mount', 'export', 'substitute', 'status', 'push', 'import'] as const;
+export type ExportClient = (typeof EXPORT_CLIENTS)[number];
+
+/** The clients whose purpose is to produce plaintext output. */
+export const PLAINTEXT_EXPORT_CLIENTS: readonly ExportClient[] = ['export', 'substitute'];
 
 // ---------- Pure evaluation helpers (also used by the web UI's live rule preview) ----------
 

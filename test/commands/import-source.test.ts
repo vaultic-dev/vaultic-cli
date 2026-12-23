@@ -37,12 +37,11 @@ function fakeApi(existing: Record<string, Record<string, string>>): ApiClient {
           .map((k) => k.split("/")[1]);
         return envs.map((slug) => ({ slug }));
       }
-      const exportMatch = path.match(/projects\/([^/]+)\/environments\/([^/]+)\/export$/);
-      if (exportMatch) {
-        const [, project, env] = exportMatch;
-        return existing[`${project}/${env}`] ?? {};
-      }
       throw new Error(`unexpected GET ${path}`);
+    }),
+    exportEnvironment: vi.fn(async (envPath: string) => {
+      const [, project, env] = envPath.match(/projects\/([^/]+)\/environments\/([^/]+)$/)!;
+      return existing[`${project}/${env}`] ?? {};
     }),
     post: vi.fn(async () => ({ created: [], updated: [], skipped: [] })),
   } as unknown as ApiClient;

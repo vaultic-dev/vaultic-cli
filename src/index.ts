@@ -10,6 +10,7 @@ import {
   profileUseCommand,
 } from './commands/auth.js';
 import { runCommand, type RunOptions } from './commands/run.js';
+import { mountCommand, type MountCommandOptions } from './commands/mount.js';
 import { exportCommand } from './commands/export.js';
 import { importCommand, type ImportOptions } from './commands/import.js';
 import {
@@ -318,6 +319,18 @@ program
     '-c, --command <command>',
     'shell command string to run, supports chaining with &&, ||, ; (alternative to `-- <command>`)'
   )
+  .option(
+    '--mount [path]',
+    'also serve the secrets as a file at this path, from memory, never written to disk (repeatable; default: .vaultic.yaml mount.path or .env)',
+    // commander stores plain `true` for a bare --mount instead of calling this
+    (value: string, previous?: string[] | true) => [...(previous === true ? [''] : (previous ?? [])), value]
+  )
+  .option('--mount-format <format>', 'dotenv|json|yaml|shell (default: from the file extension)')
+  .option('--mount-max-reads <n>', 'remove the mount after this many reads')
+  .option('--mount-only', "don't also inject the secrets as env vars")
+  .option('--mount-backend <backend>', 'pipe (default) or fuse (needs FUSE and the koffi package; experimental on macOS and Windows)')
+  .option('--restart-on-change', 'with --mount and --watch: restart the subprocess too, not just update the mount')
+  .option('--replace', 'with --mount: delete a plaintext file already at the path')
   .allowUnknownOption()
   .argument('[command...]', 'command to run, after --')
   .action(
@@ -325,6 +338,22 @@ program
       runCommand(commandParts, opts)
     )
   );
+
+program
+  .command('mount')
+  .description('Serve secrets as a file from memory until interrupted; nothing is written to disk')
+  .argument('[paths...]', 'files to mount (default: .vaultic.yaml mount.path or .env)')
+  .option('-e, --env <environment>', 'environment to use')
+  .option('--format <format>', 'dotenv|json|yaml|shell (default: from the file extension)')
+  .option('--max-reads <n>', 'remove the mount after this many reads')
+  .option('--ttl <duration>', 'unmount after this long, e.g. 30m or 8h')
+  .option('--watch', 'poll for secret changes and update the mounted content')
+  .option('--poll-interval <ms>', 'watch poll interval in milliseconds (default 2000)')
+  .option('--backend <backend>', 'pipe (default) or fuse (needs FUSE and the koffi package; experimental on macOS and Windows)')
+  .option('--replace', 'delete a plaintext file already at the path')
+  .option('--status', "list this project's mounts")
+  .option('--unmount', 'remove the given mounts, or all of them')
+  .action(wrap((paths: string[], opts: MountCommandOptions) => mountCommand(paths, opts)));
 
 program
   .command('export')

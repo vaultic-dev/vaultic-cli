@@ -28,7 +28,7 @@ export async function pushGithubCommand(opts: PushGithubOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
 
   const token = opts.token ?? process.env.GITHUB_TOKEN;
   if (!token) {
@@ -64,7 +64,7 @@ export async function pushVercelCommand(opts: PushVercelOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
 
   const token = opts.token ?? process.env.VERCEL_TOKEN;
   if (!token) {
@@ -108,7 +108,7 @@ export async function pushAwsSecretsManagerCommand(opts: PushAwsSecretsManagerOp
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
 
   const client = new AwsSecretsManagerClient({
     region: opts.region,
@@ -137,7 +137,7 @@ export async function pushAwsSsmCommand(opts: PushAwsSsmOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
 
   const client = new AwsSsmClient({
     region: opts.region,
@@ -165,7 +165,7 @@ export async function pushGcpCommand(opts: PushGcpOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
 
   const client = new GcpSecretManagerClient({
     project: opts.project,
@@ -192,7 +192,7 @@ export async function pushAzureKeyvaultCommand(opts: PushAzureKeyvaultOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
 
   const byAzureName = new Map<string, string>();
   for (const key of Object.keys(secrets)) {

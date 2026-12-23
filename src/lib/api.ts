@@ -1,3 +1,4 @@
+import type { ExportClient } from "../shared/index.js";
 import { loadCredentials, DEFAULT_SERVER_URL } from "./credentials.js";
 import {
   getWorkloadToken,
@@ -52,21 +53,25 @@ export class ApiClient {
     return getWorkloadToken(this.serverUrl, this.workload, opts);
   }
 
-  private async request<T>(method: string, urlPath: string, body?: unknown): Promise<T> {
-    const res = await this.send(method, urlPath, body, await this.authToken());
+  private async request<T>(method: string, urlPath: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+    return this.unwrap<T>(await this.sendAuthed(method, urlPath, body, headers));
+  }
+
+  private async sendAuthed(method: string, urlPath: string, body?: unknown, headers?: Record<string, string>): Promise<Response> {
+    const res = await this.send(method, urlPath, body, await this.authToken(), headers);
 
     // A 401 on a workload token means the server disagrees with our expiry arithmetic (clock
     // drift between the runner and the server is the usual cause). Re-exchange once and retry
     // before surfacing it — the ambient OIDC token is still there, so this is free to attempt.
     if (res.status === 401 && this.workload) {
       invalidateWorkloadToken();
-      return this.unwrap<T>(await this.send(method, urlPath, body, await this.authToken({ force: true })));
+      return this.send(method, urlPath, body, await this.authToken({ force: true }), headers);
     }
-    return this.unwrap<T>(res);
+    return res;
   }
 
-  private async send(method: string, urlPath: string, body: unknown, token: string): Promise<Response> {
-    const headers: Record<string, string> = { "x-vaultic-source": "cli" };
+  private async send(method: string, urlPath: string, body: unknown, token: string, extra?: Record<string, string>): Promise<Response> {
+    const headers: Record<string, string> = { "x-vaultic-source": "cli", ...extra };
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
 
@@ -105,6 +110,25 @@ export class ApiClient {
 
   get<T>(urlPath: string): Promise<T> {
     return this.request<T>("GET", urlPath);
+  }
+  /** `GET .../export`: every resolved value in the environment at `envPath`. `client` says what the
+   *  values are for; the server audits it and may refuse plaintext uses (`forbid_plaintext_export`). */
+  exportEnvironment(envPath: string, client: ExportClient): Promise<Record<string, string>> {
+    return this.request("GET", `${envPath}/export`, undefined, { "x-vaultic-client": client });
+  }
+  /** `exportEnvironment` for polling: null when nothing changed since `etag`. An unchanged poll
+   *  writes no audit entry on the server. */
+  async exportEnvironmentIfChanged(
+    envPath: string,
+    client: ExportClient,
+    etag: string | null
+  ): Promise<{ values: Record<string, string>; etag: string | null } | null> {
+    const res = await this.sendAuthed("GET", `${envPath}/export`, undefined, {
+      "x-vaultic-client": client,
+      ...(etag ? { "if-none-match": etag } : {}),
+    });
+    if (res.status === 304) return null;
+    return { values: await this.unwrap(res), etag: res.headers.get("etag") };
   }
   /** For endpoints that can return a non-JSON body (e.g. `?format=csv` exports) — bypasses
    *  `unwrap`'s unconditional `JSON.parse`, which would throw on CSV text. Still applies the

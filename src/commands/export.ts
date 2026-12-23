@@ -13,6 +13,7 @@ import {
   type ExportFormat,
 } from "../lib/formats.js";
 import { filterKeys } from "../lib/glob.js";
+import { assertNotMounted } from "../lib/mount/state.js";
 
 export interface ExportOptions {
   env?: string;
@@ -36,7 +37,7 @@ export async function exportCommand(opts: ExportOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const all = await api.get<Record<string, string>>(`${envBase(cfg, env)}/export`);
+  const all = await api.exportEnvironment(envBase(cfg, env), opts.check ? "status" : "export");
 
   const exportCfg = cfg.export ?? {};
   const format: ExportFormat = opts.format ?? exportCfg.format ?? "dotenv";
@@ -75,6 +76,7 @@ export async function exportCommand(opts: ExportOptions) {
     return;
   }
 
+  assertNotMounted(outPath);
   writeFileSync(path.resolve(outPath), content);
   console.error(`Wrote ${keys.length} secrets to ${outPath} (${format}) for environment "${env}"`);
 }
