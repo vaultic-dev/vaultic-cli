@@ -4,6 +4,7 @@ import type { ProjectConfig } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
 import { envBase } from "../lib/context.js";
+import { EnvironmentSource, parseOfflineMode, type OfflineOptions } from "../lib/environment-source.js";
 import {
   renderFile,
   checksum,
@@ -15,7 +16,7 @@ import {
 import { filterKeys } from "../lib/glob.js";
 import { assertNotMounted } from "../lib/mount/state.js";
 
-export interface ExportOptions {
+export interface ExportOptions extends OfflineOptions {
   env?: string;
   format?: ExportFormat;
   path?: string;
@@ -37,7 +38,10 @@ export async function exportCommand(opts: ExportOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const all = await api.exportEnvironment(envBase(cfg, env), opts.check ? "status" : "export");
+  if (opts.check && parseOfflineMode(opts.offline) === "only") throw new Error("--check compares with the server, so it can't be used with --offline=only.");
+  const all = opts.check
+    ? await api.exportEnvironment(envBase(cfg, env), "status")
+    : (await new EnvironmentSource(api, cfg, env, "export", opts).load()).values;
 
   const exportCfg = cfg.export ?? {};
   const format: ExportFormat = opts.format ?? exportCfg.format ?? "dotenv";

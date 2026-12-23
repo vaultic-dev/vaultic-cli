@@ -28,6 +28,7 @@ import {
   resolveEnvironment,
 } from '../lib/project-config.js';
 import { envBase, workspaceBase } from '../lib/context.js';
+import { EnvironmentSource, type OfflineOptions } from '../lib/environment-source.js';
 import { secretLifecycleStatus } from '../lib/secret-lifecycle.js';
 import { getRotationPlugin } from '../rotation/index.js';
 import { resolveOptionValues } from './rotation.js';
@@ -795,7 +796,7 @@ export async function secretsOverrideClearCommand(
   console.log(`Cleared personal override for ${key} in ${env}`);
 }
 
-export interface SecretsSubstituteOptions {
+export interface SecretsSubstituteOptions extends OfflineOptions {
   env?: string;
   output?: string;
 }
@@ -818,7 +819,7 @@ export async function secretsSubstituteCommand(
   const source = templatePath
     ? readFileSync(templatePath, 'utf8')
     : await readStdin();
-  const secrets = await api.exportEnvironment(envBase(cfg, env), "substitute");
+  const { values: secrets } = await new EnvironmentSource(api, cfg, env, "substitute", opts).load();
   const rendered = renderTemplate(source, secrets);
 
   if (opts.output) {

@@ -87,6 +87,9 @@ export interface PlanEntitlements {
      *  and updating a stream. Existing streams keep delivering after a downgrade and can still be
      *  paused, replayed, tested and deleted. */
     auditStreaming: boolean;
+    /** Offline CLI cache (docs/feature/13-offline-cache.md) — gates choosing a max age other
+     *  than 24h. Turning the cache on at 24h, or off, works on every plan. */
+    offlineCachePolicy: boolean;
   };
 }
 
@@ -137,6 +140,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       environmentRestore: false,
       customRoles: false,
       auditStreaming: false,
+      offlineCachePolicy: false,
     },
   },
   TEAM: {
@@ -164,6 +168,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       environmentRestore: true,
       customRoles: true,
       auditStreaming: true,
+      offlineCachePolicy: true,
     },
   },
 };

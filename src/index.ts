@@ -12,6 +12,7 @@ import {
 import { runCommand, type RunOptions } from './commands/run.js';
 import { mountCommand, type MountCommandOptions } from './commands/mount.js';
 import { exportCommand } from './commands/export.js';
+import { cacheClearCommand, cacheListCommand } from './commands/cache.js';
 import { importCommand, type ImportOptions } from './commands/import.js';
 import {
   importSourceCommand,
@@ -303,6 +304,12 @@ profile
   .description('Switch the active profile (no re-login needed)')
   .action(wrap(profileUseCommand));
 
+const OFFLINE_FLAG = [
+  '--offline <mode>',
+  'auto: use the encrypted offline copy if the server is unreachable (default); never: fail instead; only: never contact the server (or set $VAULTIC_OFFLINE)',
+] as const;
+const NO_CACHE_WRITE_FLAG = ['--no-cache-write', "don't save or renew the offline copy"] as const;
+
 program
   .command('run')
   .description('Inject secrets as env vars and run a command')
@@ -331,6 +338,8 @@ program
   .option('--mount-backend <backend>', 'pipe (default) or fuse (needs FUSE and the koffi package; experimental on macOS and Windows)')
   .option('--restart-on-change', 'with --mount and --watch: restart the subprocess too, not just update the mount')
   .option('--replace', 'with --mount: delete a plaintext file already at the path')
+  .option(...OFFLINE_FLAG)
+  .option(...NO_CACHE_WRITE_FLAG)
   .allowUnknownOption()
   .argument('[command...]', 'command to run, after --')
   .action(
@@ -371,7 +380,23 @@ program
     '--delimiter <sep>',
     `appsettings only: section-separator for nested keys (default "${DEFAULT_APPSETTINGS_DELIMITER}")`
   )
+  .option(...OFFLINE_FLAG)
+  .option(...NO_CACHE_WRITE_FLAG)
   .action(wrap(exportCommand));
+
+const cache = program
+  .command('cache')
+  .description('Manage the encrypted copies kept for when the server is unreachable');
+cache
+  .command('list')
+  .description('Show saved copies: scope, key count, age and expiry (never values)')
+  .action(wrap(cacheListCommand));
+cache
+  .command('clear')
+  .description("Delete this project's saved copies")
+  .option('-e, --env <environment>', "only this environment's")
+  .option('--all', 'every copy on this machine')
+  .action(wrap(cacheClearCommand));
 
 program
   .command('import')
@@ -700,6 +725,8 @@ secrets
     '-o, --output <path>',
     'write rendered output to a file instead of stdout'
   )
+  .option(...OFFLINE_FLAG)
+  .option(...NO_CACHE_WRITE_FLAG)
   .action(
     wrap((template: string | undefined, opts: SecretsSubstituteOptions) =>
       secretsSubstituteCommand(template, opts)

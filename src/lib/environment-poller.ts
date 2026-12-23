@@ -1,5 +1,4 @@
-import type { ExportClient } from "../shared/index.js";
-import type { ApiClient } from "./api.js";
+import type { EnvironmentSource } from "./environment-source.js";
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 const MIN_POLL_INTERVAL_MS = 500;
@@ -17,20 +16,18 @@ export class EnvironmentPoller {
   private etag: string | null = null;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(
-    private api: ApiClient,
-    private envPath: string,
-    private client: ExportClient
-  ) {}
+  constructor(private source: EnvironmentSource) {}
 
   async fetch(): Promise<Record<string, string>> {
-    await this.refresh();
+    const res = await this.source.load();
+    this.values = res.values;
+    this.etag = res.etag;
     return this.values;
   }
 
   private async refresh(): Promise<boolean> {
-    const res = await this.api.exportEnvironmentIfChanged(this.envPath, this.client, this.etag);
-    if (!res) return false;
+    const res = await this.source.fetch(this.etag);
+    if (!res.values) return false;
     const changed = !secretsEqual(this.values, res.values);
     this.values = res.values;
     this.etag = res.etag;

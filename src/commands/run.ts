@@ -2,11 +2,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
 import { ApiClient } from "../lib/api.js";
 import { EnvironmentPoller, parsePollInterval } from "../lib/environment-poller.js";
+import { EnvironmentSource, parseOfflineMode, type OfflineOptions } from "../lib/environment-source.js";
 import { openMounts, type MountSession } from "../lib/mount/session.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
-import { envBase } from "../lib/context.js";
 
-export interface RunOptions {
+export interface RunOptions extends OfflineOptions {
   env?: string;
   watch?: boolean;
   pollInterval?: string;
@@ -70,11 +70,13 @@ export async function runCommand(commandParts: string[], opts: RunOptions) {
     const stray = (["mountFormat", "mountMaxReads", "mountBackend", "mountOnly", "replace", "restartOnChange"] as const).find((k) => opts[k]);
     if (stray) throw new Error(`--${stray.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} needs --mount.`);
   } else if (opts.restartOnChange && !opts.watch) throw new Error("--restart-on-change needs --watch.");
+  if (opts.watch && parseOfflineMode(opts.offline) === "only") throw new Error("--watch needs the server, so it can't be used with --offline=only.");
 
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const pollIntervalMs = parsePollInterval(opts.pollInterval);
-  const poller = new EnvironmentPoller(new ApiClient(), envBase(cfg, env), mountPaths.length > 0 ? "mount" : "run");
+  const source = new EnvironmentSource(new ApiClient(), cfg, env, mountPaths.length > 0 ? "mount" : "run", opts);
+  const poller = new EnvironmentPoller(source);
   await poller.fetch();
 
   let child: ChildProcess | null = null;

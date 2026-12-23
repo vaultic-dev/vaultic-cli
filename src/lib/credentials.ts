@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { removeEntries } from "./offline-cache.js";
 
 export interface Credentials {
   serverUrl: string;
@@ -69,10 +70,20 @@ export function loadCredentials(profile?: string): Credentials | null {
   return file.profiles[resolveProfile(profile)] ?? null;
 }
 
+/** Offline copies belong to the credential that fetched them, so they go when it does. */
+function clearOfflineCopies(profile: string): void {
+  try {
+    removeEntries((h) => h.profile === profile);
+  } catch (err) {
+    console.error(`vaultic: could not delete offline copies: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** Saves under `profile` (default profile if omitted) and makes it the active profile. */
 export function saveCredentials(creds: Credentials, profile?: string): void {
   const file = loadFile() ?? { activeProfile: DEFAULT_PROFILE, profiles: {} };
   const name = profile ?? DEFAULT_PROFILE;
+  clearOfflineCopies(name);
   file.profiles[name] = creds;
   file.activeProfile = name;
   writeFile(file);
@@ -81,9 +92,10 @@ export function saveCredentials(creds: Credentials, profile?: string): void {
 /** Clears `profile` (active profile if omitted). Falls back the active pointer to another
  *  remaining profile, if any, so `whoami`/`logout` keep working without an explicit --profile. */
 export function clearCredentials(profile?: string): void {
+  const name = resolveProfile(profile);
+  clearOfflineCopies(name);
   const file = loadFile();
   if (!file) return;
-  const name = resolveProfile(profile);
   delete file.profiles[name];
   if (Object.keys(file.profiles).length === 0) {
     if (existsSync(CREDENTIALS_PATH)) rmSync(CREDENTIALS_PATH);

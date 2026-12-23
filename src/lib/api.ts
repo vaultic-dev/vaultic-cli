@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ExportClient } from "../shared/index.js";
 import { loadCredentials, DEFAULT_SERVER_URL } from "./credentials.js";
 import {
@@ -17,6 +18,22 @@ export class ApiError extends Error {
     this.status = status;
     this.details = details;
   }
+}
+
+/** No response at all: DNS, connection or TLS failure, or a connection lost midway. */
+export class ServerUnreachableError extends Error {}
+
+/** What the server allows for the CLI's offline copy of an environment. */
+export interface OfflinePolicy {
+  maxAgeSeconds: number;
+  /** a `forbid_plaintext_export` policy applies */
+  plaintextDenied: boolean;
+}
+
+function offlinePolicy(headers: Headers): OfflinePolicy | null {
+  const maxAgeSeconds = Number(headers.get("x-vaultic-offline-max-age"));
+  if (!Number.isInteger(maxAgeSeconds) || maxAgeSeconds <= 0) return null;
+  return { maxAgeSeconds, plaintextDenied: headers.get("x-vaultic-offline-plaintext") === "deny" };
 }
 
 export interface ApiClientOptions {
@@ -82,22 +99,33 @@ export class ApiClient {
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch (err) {
-      const cause = err instanceof Error && err.cause instanceof Error ? err.cause : undefined;
-      const detail = cause?.message ?? (err instanceof Error ? err.message : String(err));
-      throw new Error(
-        `Could not reach the Vaultic server at ${this.serverUrl} (${detail}). ` +
-          `Check your internet connection, or if you're self-hosting, that VAULTIC_API_URL points to a running server.`
-      );
+      throw this.unreachable(err);
     }
+  }
+
+  private unreachable(err: unknown): ServerUnreachableError {
+    const cause = err instanceof Error && err.cause instanceof Error ? err.cause : undefined;
+    const detail = cause?.message ?? (err instanceof Error ? err.message : String(err));
+    return new ServerUnreachableError(
+      `Could not reach the Vaultic server at ${this.serverUrl} (${detail}). ` +
+        `Check your internet connection, or if you're self-hosting, that VAULTIC_API_URL points to a running server.`
+    );
   }
 
   private async unwrap<T>(res: Response): Promise<T> {
     if (res.status === 204) return undefined as T;
 
-    const text = await res.text();
-    const data = text ? JSON.parse(text) : undefined;
+    const text = await res.text().catch((err) => {
+      throw this.unreachable(err);
+    });
 
     if (!res.ok) {
+      let data: { error?: string } | undefined;
+      try {
+        data = text ? JSON.parse(text) : undefined;
+      } catch {
+        // an HTML error page from a proxy in front of the server
+      }
       const { error: message, ...details } = data ?? {};
       throw new ApiError(
         res.status,
@@ -105,7 +133,7 @@ export class ApiClient {
         Object.keys(details).length ? details : undefined
       );
     }
-    return data as T;
+    return (text ? JSON.parse(text) : undefined) as T;
   }
 
   get<T>(urlPath: string): Promise<T> {
@@ -116,19 +144,20 @@ export class ApiClient {
   exportEnvironment(envPath: string, client: ExportClient): Promise<Record<string, string>> {
     return this.request("GET", `${envPath}/export`, undefined, { "x-vaultic-client": client });
   }
-  /** `exportEnvironment` for polling: null when nothing changed since `etag`. An unchanged poll
-   *  writes no audit entry on the server. */
+  /** `exportEnvironment` for polling: `values` is null when nothing changed since `etag`. An
+   *  unchanged poll writes no audit entry on the server. */
   async exportEnvironmentIfChanged(
     envPath: string,
     client: ExportClient,
     etag: string | null
-  ): Promise<{ values: Record<string, string>; etag: string | null } | null> {
+  ): Promise<{ values: Record<string, string> | null; etag: string | null; offline: OfflinePolicy | null }> {
     const res = await this.sendAuthed("GET", `${envPath}/export`, undefined, {
       "x-vaultic-client": client,
       ...(etag ? { "if-none-match": etag } : {}),
     });
-    if (res.status === 304) return null;
-    return { values: await this.unwrap(res), etag: res.headers.get("etag") };
+    const offline = offlinePolicy(res.headers);
+    if (res.status === 304) return { values: null, etag, offline };
+    return { values: await this.unwrap(res), etag: res.headers.get("etag"), offline };
   }
   /** For endpoints that can return a non-JSON body (e.g. `?format=csv` exports) — bypasses
    *  `unwrap`'s unconditional `JSON.parse`, which would throw on CSV text. Still applies the
@@ -165,5 +194,11 @@ export class ApiClient {
   }
   getServerUrl(): string {
     return this.serverUrl;
+  }
+  /** Stands for the stored credential in offline-cache ids. Null for a workload identity or when
+   *  not logged in. */
+  getCredentialHash(): string | null {
+    if (this.workload || !this.token) return null;
+    return createHash("sha256").update(this.token).digest("hex");
   }
 }

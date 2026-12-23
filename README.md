@@ -51,6 +51,7 @@ otherwise it defaults to `http://localhost:4000`.
 | Project setup | `init` (writes `.vaultic.yaml`) |
 | Secrets | `secrets list/get/set/delete/history/rollback/rename/rotate/retire/substitute`, `secrets override set/clear`, `rotation-providers` |
 | Local file sync | `run`, `mount`, `export`, `import`, `status`, `sync` |
+| Offline cache | `cache list/clear`, `--offline auto/never/only` on `run`, `export` and `secrets substitute` |
 | Environments | `env list/create/duplicate/diff/promote/lock/unlock/proposals/approve/reject` |
 | Environment history & restore | `env history`, `env restore --at/--snapshot`, `env snapshot create/list/rm`, `env diff <env> --at` |
 | Workspace | `workspace invite/invites/revoke-invite/members/set-role/remove-member/accept-invite` (`set-role <email> --custom <role>` for a custom role) |

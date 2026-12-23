@@ -2,8 +2,8 @@ import { existsSync, lstatSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { parseDurationMs } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
-import { envBase } from "../lib/context.js";
 import { EnvironmentPoller, parsePollInterval } from "../lib/environment-poller.js";
+import { EnvironmentSource } from "../lib/environment-source.js";
 import { openMounts } from "../lib/mount/session.js";
 import { isAlive, listRecords, removeStale } from "../lib/mount/state.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
@@ -37,7 +37,9 @@ export async function mountCommand(paths: string[], opts: MountCommandOptions): 
   const ttlMs = opts.ttl === undefined ? null : parseDurationMs(opts.ttl);
   if (ttlMs !== null && (ttlMs < 1 || ttlMs > MAX_TTL_MS)) throw new Error("--ttl must be between 1s and 24d.");
   const pollIntervalMs = parsePollInterval(opts.pollInterval);
-  const poller = new EnvironmentPoller(new ApiClient(), envBase(cfg, env), "mount");
+  // No offline copy here: only run, export and substitute use one.
+  const source = new EnvironmentSource(new ApiClient(), cfg, env, "mount", { offline: "never", cacheWrite: false });
+  const poller = new EnvironmentPoller(source);
   await poller.fetch();
 
   // Before mounting: libfuse installs its own handlers for signals that have none.
