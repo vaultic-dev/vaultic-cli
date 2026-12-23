@@ -2,13 +2,14 @@ import { readFileSync, unlinkSync, existsSync } from "node:fs";
 import prompts from "prompts";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
-import { envBase } from "../lib/context.js";
+import { envBase, resolveFolder } from "../lib/context.js";
 import { parseDotenv, flattenAppsettings } from "../lib/formats.js";
 
 export type ImportFormat = "dotenv" | "json" | "appsettings";
 
 export interface ImportOptions {
   env?: string;
+  path?: string;
   prefix?: string;
   dryRun?: boolean;
   format?: ImportFormat;
@@ -30,6 +31,7 @@ function resolveImportFormat(file: string, opts: ImportOptions): ImportFormat {
 export async function importCommand(file: string, opts: ImportOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
+  const folder = resolveFolder(cfg, opts.path);
   const raw = readFileSync(file, "utf8");
   const format = resolveImportFormat(file, opts);
   const secrets =
@@ -46,7 +48,7 @@ export async function importCommand(file: string, opts: ImportOptions) {
   }
 
   if (opts.dryRun) {
-    console.log(`Would import ${Object.keys(secrets).length} keys into "${env}":`);
+    console.log(`Would import ${Object.keys(secrets).length} keys into "${env}"${folder === "/" ? "" : ` ${folder}`}:`);
     for (const key of Object.keys(secrets)) {
       const finalKey = (opts.prefix ? `${opts.prefix}${key}` : key).toUpperCase();
       console.log(`  ${finalKey}`);
@@ -57,7 +59,7 @@ export async function importCommand(file: string, opts: ImportOptions) {
   const api = new ApiClient();
   const result = await api.post<{ created: string[]; updated: string[]; skipped: string[] }>(
     `${envBase(cfg, env)}/secrets/import`,
-    { secrets, prefix: opts.prefix, overwrite: opts.overwrite ?? false }
+    { secrets, prefix: opts.prefix, overwrite: opts.overwrite ?? false, path: folder }
   );
 
   console.log(`Created: ${result.created.length}, Updated: ${result.updated.length}, Skipped: ${result.skipped.length}`);

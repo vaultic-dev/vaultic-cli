@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ROOT_FOLDER, splitSecretName } from './secret-folders.js';
 
 /**
  * Shared building blocks for Cloud Secret Store Sync — the CLI's manual `vaultic push <target>`
@@ -87,6 +88,31 @@ export function toAzureSecretName(key: string): string {
     throw new Error(`Secret key "${key}" has no characters valid in an Azure Key Vault secret name.`);
   }
   return sanitized;
+}
+
+/**
+ * The name each secret gets in a cloud target, which spells folders its own way: AWS as a path
+ * ("db/HOST"), GCP "db__HOST", Azure "db--HOST" (docs/features/14-folders.md). Root secrets keep
+ * their key. Throws when a folder secret would end up under the same name as another secret, since
+ * one of them would silently overwrite the other.
+ */
+export function cloudSecretNames(target: CloudSyncTarget, names: Iterable<string>): Map<string, string> {
+  const separator = target === 'gcp' ? '__' : target === 'azure-keyvault' ? '--' : '/';
+  const result = new Map<string, string>();
+  const takenBy = new Map<string, string>();
+  for (const name of [...names].sort()) {
+    const { path, key } = splitSecretName(name);
+    const cloudName = path === ROOT_FOLDER ? key : [...path.slice(1).split('/'), key].join(separator);
+    // Azure names are case-insensitive and lose their underscores.
+    const stored = target === 'azure-keyvault' ? toAzureSecretName(cloudName).toLowerCase() : cloudName;
+    const other = takenBy.get(stored);
+    if (other !== undefined && (name.startsWith('/') || other.startsWith('/'))) {
+      throw new Error(`"${other}" and "${name}" would both be stored as "${cloudName}" in ${target}. Rename one of them.`);
+    }
+    takenBy.set(stored, name);
+    result.set(name, cloudName);
+  }
+  return result;
 }
 
 // ---------- CloudSyncConfig (Phase 2: server-side automatic sync) request/response shapes ----------

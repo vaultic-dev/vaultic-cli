@@ -4,6 +4,7 @@ import { ApiClient } from "../lib/api.js";
 import { EnvironmentPoller, parsePollInterval } from "../lib/environment-poller.js";
 import { EnvironmentSource, parseOfflineMode, type OfflineOptions } from "../lib/environment-source.js";
 import { openMounts, type MountSession } from "../lib/mount/session.js";
+import { folderSelection } from "../lib/context.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
 
 export interface RunOptions extends OfflineOptions {
@@ -19,6 +20,9 @@ export interface RunOptions extends OfflineOptions {
   mountOnly?: boolean;
   restartOnChange?: boolean;
   replace?: boolean;
+  path?: string;
+  recursive?: boolean;
+  flatten?: boolean;
 }
 
 const USAGE =
@@ -75,7 +79,7 @@ export async function runCommand(commandParts: string[], opts: RunOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const pollIntervalMs = parsePollInterval(opts.pollInterval);
-  const source = new EnvironmentSource(new ApiClient(), cfg, env, mountPaths.length > 0 ? "mount" : "run", opts);
+  const source = new EnvironmentSource(new ApiClient(), cfg, env, mountPaths.length > 0 ? "mount" : "run", opts, folderSelection(cfg, opts));
   const poller = new EnvironmentPoller(source);
   await poller.fetch();
 

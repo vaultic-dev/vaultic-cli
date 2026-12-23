@@ -1,6 +1,6 @@
 import { PLAINTEXT_EXPORT_CLIENTS, type ExportClient, type ProjectConfig } from "../shared/index.js";
 import { ApiError, ServerUnreachableError, type ApiClient } from "./api.js";
-import { envBase } from "./context.js";
+import { envBase, query, type FolderSelection } from "./context.js";
 import { resolveProfile } from "./credentials.js";
 import { CacheMissError, cacheId, expiresAt, formatDuration, loadEntry, removeEntry, saveEntry, type CacheScope } from "./offline-cache.js";
 
@@ -48,7 +48,8 @@ export class EnvironmentSource {
     cfg: ProjectConfig,
     environment: string,
     private client: ExportClient,
-    opts: OfflineOptions
+    opts: OfflineOptions,
+    private folder: FolderSelection = {}
   ) {
     this.mode = parseOfflineMode(opts.offline);
     this.canWrite = opts.cacheWrite !== false;
@@ -60,6 +61,8 @@ export class EnvironmentSource {
       project: cfg.project,
       environment,
     };
+    const folderScope = query({ ...folder }).slice(1);
+    if (folderScope) this.scope.folder = folderScope;
     const identity = api.getCredentialHash();
     this.id = identity && cacheId(this.scope, identity);
   }
@@ -93,7 +96,7 @@ export class EnvironmentSource {
   /** Always asks the server. `values` is null when nothing changed since `etag`. */
   async fetch(etag: string | null): Promise<{ values: Record<string, string> | null; etag: string | null }> {
     try {
-      const res = await this.api.exportEnvironmentIfChanged(this.envPath, this.client, etag);
+      const res = await this.api.exportEnvironmentIfChanged(this.envPath, this.client, etag, this.folder);
       if (res.values) this.latest = res.values;
       this.updateSaved(res.values !== null, res.offline);
       return res;

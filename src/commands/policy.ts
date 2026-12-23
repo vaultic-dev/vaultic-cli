@@ -79,6 +79,7 @@ export interface PolicyTestOptions {
   policy?: string;
   project?: string;
   environment?: string;
+  path?: string;
 }
 
 /** With `--policy <file>`, dry-runs that not-yet-created policy against the current workspace
@@ -93,12 +94,14 @@ export async function policyTestCommand(opts: PolicyTestOptions) {
     const doc = yaml.load(fs.readFileSync(opts.policy, "utf8")) as {
       projectSlug?: string;
       environmentSlug?: string;
+      folderPath?: string;
       effect?: PolicyEffect;
       rules: PolicyRule[];
     };
     const result = await api.post<{ violations: DryRunViolation[] }>(`${base(cfg)}/evaluate`, {
       projectSlug: opts.project ?? doc.projectSlug,
       environmentSlug: opts.environment ?? doc.environmentSlug,
+      folderPath: opts.path ?? doc.folderPath,
       effect: doc.effect ?? "block",
       rules: doc.rules,
     });
@@ -115,6 +118,7 @@ interface PolicyFileEntry {
   description?: string;
   projectSlug?: string;
   environmentSlug?: string;
+  folderPath?: string;
   effect?: PolicyEffect;
   enabled?: boolean;
   rules: PolicyRule[];
@@ -173,6 +177,7 @@ export async function policyApplyCommand(file: string, opts: PolicyApplyOptions)
       description: p.description,
       projectSlug: p.projectSlug,
       environmentSlug: p.environmentSlug,
+      folderPath: p.folderPath,
       effect: p.effect ?? "block",
       enabled: p.enabled ?? true,
       rules: p.rules,

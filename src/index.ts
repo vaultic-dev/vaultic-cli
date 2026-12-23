@@ -21,6 +21,15 @@ import {
 } from './commands/import-source.js';
 import { IMPORT_SOURCE_KINDS, DEFAULT_UNUSED_SECRET_DAYS } from './shared/index.js';
 import { statusCommand } from './commands/status.js';
+import {
+  folderImportsAddCommand,
+  folderImportsListCommand,
+  folderImportsRemoveCommand,
+  foldersCreateCommand,
+  foldersDeleteCommand,
+  foldersListCommand,
+  foldersMoveCommand,
+} from './commands/folders.js';
 import { DEFAULT_APPSETTINGS_DELIMITER } from './lib/formats.js';
 import { syncCommand } from './commands/sync.js';
 import {
@@ -310,10 +319,20 @@ const OFFLINE_FLAG = [
 ] as const;
 const NO_CACHE_WRITE_FLAG = ['--no-cache-write', "don't save or renew the offline copy"] as const;
 
+// docs/features/14-folders.md. `--folder` on the commands where --path already means a file or a
+// cloud path (export, push) and those that go with them.
+const PATH_FLAG = ['--path <folder>', 'folder inside the environment, e.g. /db (default: `path:` in .vaultic.yaml, or /)'] as const;
+const FOLDER_FLAG = ['--folder <folder>', PATH_FLAG[1]] as const;
+const RECURSIVE_FLAG = ['--recursive', "include every folder below it; fails if two folders hold the same key"] as const;
+const FLATTEN_FLAG = ['--flatten', 'prefix keys with their folder: /db/HOST becomes DB__HOST'] as const;
+
 program
   .command('run')
   .description('Inject secrets as env vars and run a command')
   .option('-e, --env <environment>', 'environment to use')
+  .option(...PATH_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .option(
     '--watch',
     'poll for secret changes and restart the subprocess when they change'
@@ -353,6 +372,9 @@ program
   .description('Serve secrets as a file from memory until interrupted; nothing is written to disk')
   .argument('[paths...]', 'files to mount (default: .vaultic.yaml mount.path or .env)')
   .option('-e, --env <environment>', 'environment to use')
+  .option(...PATH_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .option('--format <format>', 'dotenv|json|yaml|shell (default: from the file extension)')
   .option('--max-reads <n>', 'remove the mount after this many reads')
   .option('--ttl <duration>', 'unmount after this long, e.g. 30m or 8h')
@@ -368,6 +390,9 @@ program
   .command('export')
   .description('Generate a local secrets file from the server')
   .option('-e, --env <environment>', 'environment to use')
+  .option(...FOLDER_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .option('--format <format>', 'dotenv | json | yaml | shell | appsettings')
   .option('--path <path>', 'output file path')
   .option('--no-header', 'omit the generated-by header/checksum')
@@ -406,6 +431,7 @@ program
   )
   .argument('<file-or-source>', 'path to a file, or a source name (see description)')
   .option('-e, --env <environment>', 'environment to import into (file import), or force every location into this environment (source import)')
+  .option('--path <folder>', 'folder to import into, created if missing (default: `path:` in .vaultic.yaml, or /)')
   .option('--prefix <prefix>', 'prefix to prepend to every imported key')
   .option('--dry-run', 'file import only: show what would be created/changed without writing')
   .option(
@@ -448,6 +474,9 @@ program
   .command('status')
   .description('Compare local secrets file vs the server')
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .action(wrap(statusCommand));
 program
   .command('sync')
@@ -455,12 +484,17 @@ program
     'Pull server -> regenerate local secrets file (runs post_sync hook)'
   )
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .action(wrap(syncCommand));
 
 const secrets = program.command('secrets').description('Manage secrets');
 secrets
   .command('list')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
+  .option('--recursive', 'include every folder below it')
   .option('--reveal', 'show real values instead of masked')
   .option('--json', 'machine-readable output')
   .action(wrap(secretsListCommand));
@@ -468,6 +502,7 @@ secrets
   .command('get')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--reveal', 'show the real value instead of masked')
   .option('--json', 'machine-readable output')
   .option(
@@ -484,6 +519,7 @@ secrets
       'piped stdin in a non-TTY, or (with --expires-*/--remind-every) update metadata only'
   )
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--from-file <path>', 'read the value from a file')
   .option(
     '--expires-in <duration>',
@@ -517,12 +553,14 @@ secrets
   .command('delete')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--yes', 'skip the blast-radius confirmation prompt (for CI)')
   .action(wrap(secretsDeleteCommand));
 secrets
   .command('history')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--reveal')
   .action(wrap(secretsHistoryCommand));
 secrets
@@ -530,12 +568,16 @@ secrets
   .argument('<key>')
   .requiredOption('--version <version>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .action(wrap(secretsRollbackCommand));
 secrets
   .command('rename')
+  .description('Rename a secret, or move it to another folder with --new-path')
   .argument('<oldKey>')
-  .argument('<newKey>')
+  .argument('[newKey]', 'omit to only move it')
+  .option('--new-path <folder>', 'move it to this folder')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .action(wrap(secretsRenameCommand));
 secrets
   .command('rotate')
@@ -548,6 +590,7 @@ secrets
     "new value, or '-' to read from stdin (omit entirely when using --provider)"
   )
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--from-file <path>', 'read the new value from a file')
   .option(
     '--grace <duration>',
@@ -590,6 +633,7 @@ secrets
   )
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .requiredOption(
     '--provider <name>',
     'the provider the secret was rotated with (must match)'
@@ -624,6 +668,7 @@ secrets
   .description('Every distinct actor that has read or revealed this secret')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--json', 'machine-readable output')
   .action(wrap(secretsConsumersCommand));
 secrets
@@ -633,6 +678,7 @@ secrets
   )
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--json', 'machine-readable output')
   .action(wrap(secretsDependentsCommand));
 secrets
@@ -665,6 +711,7 @@ rotation
   .description('Create or replace the rotation config of a secret')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .requiredOption('--provider <name>', 'rotation provider (see `rotation-providers`)')
   .option(
     '--option <key=value>',
@@ -682,6 +729,7 @@ rotation
   .command('show')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--json', 'machine-readable output')
   .action(wrap(secretsRotationShowCommand));
 rotation
@@ -689,12 +737,14 @@ rotation
   .description('Remove the rotation config and its stored credentials')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .action(wrap(secretsRotationUnsetCommand));
 rotation
   .command('run')
   .description('Rotate now with the stored config (execute, store, schedule retire)')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--json', 'machine-readable output')
   .action(wrap(secretsRotationRunCommand));
 
@@ -706,12 +756,14 @@ override
   .argument('<key>')
   .argument('[value]', "value, or '-' to read from stdin")
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--from-file <path>', 'read the value from a file')
   .action(wrap(secretsOverrideSetCommand));
 override
   .command('clear')
   .argument('<key>')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .action(wrap(secretsOverrideClearCommand));
 
 secrets
@@ -721,6 +773,9 @@ secrets
   )
   .argument('[template]', 'template file path; omit to read from stdin')
   .option('-e, --env <environment>', 'environment to use')
+  .option(...PATH_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .option(
     '-o, --output <path>',
     'write rendered output to a file instead of stdout'
@@ -758,6 +813,7 @@ secrets
   .argument('<key>')
   .requiredOption('--fix <kind>', 'trim | normalize_newlines | strip_bom')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .action(wrap((key: string, opts: { env?: string; fix: string }) => secretsNormalizeCommand(key, opts)));
 
 const projects = program
@@ -784,6 +840,55 @@ projects
   .option('--folder <path>', 'move to this folder; "" clears it')
   .option('--workspace <slug>', 'workspace (defaults to .vaultic.yaml)')
   .action(wrap(projectsUpdateCommand));
+
+const folders = program.command('folders').description('Manage folders inside an environment');
+folders
+  .command('list')
+  .argument('[folder]', 'list the folders in this one (default: `path:` in .vaultic.yaml, or /)')
+  .option('-e, --env <environment>')
+  .option('--recursive', 'include every level below')
+  .option('--json', 'machine-readable output')
+  .action(wrap(foldersListCommand));
+folders
+  .command('create')
+  .argument('<folder>', 'e.g. /services/billing; missing parents are created')
+  .option('-e, --env <environment>')
+  .option('--description <text>')
+  .action(wrap(foldersCreateCommand));
+folders
+  .command('move')
+  .description('Move or rename a folder with everything in it')
+  .argument('<folder>')
+  .argument('<newFolder>', 'its full new path')
+  .option('-e, --env <environment>')
+  .action(wrap(foldersMoveCommand));
+folders
+  .command('delete')
+  .description('Delete a folder and move its secrets to the trash')
+  .argument('<folder>')
+  .option('-e, --env <environment>')
+  .option('--yes', 'skip the confirmation prompt')
+  .action(wrap(foldersDeleteCommand));
+const folderImports = folders
+  .command('imports')
+  .description("Link another folder's secrets into a folder; its own secrets win over imported ones");
+folderImports
+  .command('list')
+  .argument('[folder]')
+  .option('-e, --env <environment>')
+  .option('--json', 'machine-readable output')
+  .action(wrap(folderImportsListCommand));
+folderImports
+  .command('add')
+  .argument('<folder>', 'the folder that gets the secrets')
+  .argument('<source>', 'environment and folder to link, e.g. staging:/db, or staging for its root folder')
+  .option('-e, --env <environment>')
+  .action(wrap(folderImportsAddCommand));
+folderImports
+  .command('remove')
+  .argument('<id>', 'import id (see `folders imports list`)')
+  .option('-e, --env <environment>')
+  .action(wrap(folderImportsRemoveCommand));
 
 const env = program.command('env').description('Manage environments');
 env.command('list').action(wrap(envListCommand));
@@ -814,11 +919,13 @@ env
   .argument('<from>')
   .argument('[to]')
   .option('--reveal')
+  .option('--path <folder>', 'only this folder and everything below it (default: every folder)')
   .option('--at <time>', 'compare <from> now with its state at this ISO time (or "2h" ago)')
   .option('--snapshot <id>', 'compare <from> now with this snapshot')
   .option('--recursive', 'with --at/--snapshot: include child sandboxes')
   .action(
-    wrap((from: string, to: string | undefined, opts: { reveal?: boolean; at?: string; snapshot?: string; recursive?: boolean }) => {
+    wrap((from: string, to: string | undefined, opts: { reveal?: boolean; path?: string; at?: string; snapshot?: string; recursive?: boolean }) => {
+      if ((opts.at || opts.snapshot) && opts.path !== undefined) throw new Error("--path can't be combined with --at/--snapshot.");
       if (opts.at || opts.snapshot) return envDiffAtCommand(from, opts);
       if (!to) throw new Error('Give <to>, or --at/--snapshot to compare with the past.');
       return envDiffCommand(from, to, opts);
@@ -858,6 +965,7 @@ env
   .command('promote')
   .argument('<from>')
   .argument('<to>')
+  .option('--path <folder>', 'only this folder and everything below it (default: every folder)')
   .option('--yes', 'skip the confirmation prompt')
   .action(wrap(envPromoteCommand));
 env
@@ -984,12 +1092,13 @@ access
     '-e, --env <environment>',
     'scope the grant to a single environment (default: whole project)'
   )
+  .option('--path <folder>', 'with --env: only this folder and everything below it (Team plan)')
   .option('--expires <duration>', 'make it temporary, e.g. "8h", "2d" (default: permanent)')
   .action(
     wrap(
       (
         email: string,
-        opts: { role?: 'developer' | 'read-only'; customRole?: string; env?: string; expires?: string }
+        opts: { role?: 'developer' | 'read-only'; customRole?: string; env?: string; path?: string; expires?: string }
       ) => accessGrantCommand(email, opts)
     )
   );
@@ -1077,6 +1186,7 @@ tokens
   .command('create')
   .argument('<name>')
   .option('-e, --env <environment>', 'scope to a single environment')
+  .option('--path <folder>', 'with --env: only this folder and everything below it (Team plan)')
   .option('--read-only', 'read-only token (default is read/write)')
   .option('--expires <days>', 'e.g. "90d"')
   .action(wrap(tokensCreateCommand));
@@ -1146,7 +1256,7 @@ agent
   .option('-p, --project <slug>', 'scope to a single project')
   .option('-e, --env <environment>', 'scope to a single environment (requires --project)')
   .option('--write', 'write access (default is read-only)')
-  .option('--keys <patterns...>', 'key allowlist globs, e.g. DEPLOY_*')
+  .option('--keys <patterns...>', 'key allowlist globs, e.g. DEPLOY_*, or with folders /db/* and /billing/**')
   .option('--max-session <duration>', 'ceiling on a session\'s duration, e.g. "30m" (default 1h)')
   .option('--max-actions <n>', 'ceiling on a session\'s action count (default 500)')
   .option('--require-approval', "first use of each proxied service / revealed secret, per session, needs a workspace admin's approval (see `agent approvals`)")
@@ -1309,7 +1419,8 @@ policy
   .option('--policy <file>', 'dry-run a not-yet-created policy file instead')
   .option('--project <slug>', 'scope override for --policy (falls back to the file\'s own projectSlug)')
   .option('--environment <slug>', 'scope override for --policy (falls back to the file\'s own environmentSlug)')
-  .action(wrap((opts: { policy?: string; project?: string; environment?: string }) => policyTestCommand(opts)));
+  .option('--path <folder>', 'scope override for --policy (falls back to the file\'s own folderPath)')
+  .action(wrap((opts: { policy?: string; project?: string; environment?: string; path?: string }) => policyTestCommand(opts)));
 policy
   .command('apply')
   .argument('<file>', 'YAML file with a top-level "policies:" list')
@@ -1385,6 +1496,7 @@ workloadRules
   )
   .option('-p, --project <slug>', 'scope to a project (defaults to this directory\'s project)')
   .option('-e, --env <environment>', 'scope to a single environment')
+  .option('--path <folder>', 'with --env: only this folder and everything below it (Team plan)')
   .option('--read-only', 'read-only (default is read/write)')
   .option('--ttl <duration>', 'lifetime of minted tokens, e.g. "900", "15m", "1h" (default 15m)')
   .action(wrap(workloadRulesAddCommand));
@@ -1557,6 +1669,7 @@ program
   )
   .argument('<keys...>', 'one or more secret keys, e.g. DATABASE_URL STRIPE_SECRET_KEY (max 25)')
   .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
   .option('--expires <duration>', 'e.g. "1h", "30m", "2d"')
   .option('--max-views <n>', 'number of times the link can be viewed')
   .action(wrap(shareCommand));
@@ -1647,6 +1760,9 @@ push
   .command('github')
   .description('Push to GitHub Actions repo (or repo-environment) secrets')
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .requiredOption('--owner <owner>', 'GitHub org/user')
   .requiredOption('--repo <repo>', 'GitHub repo name')
   .option(
@@ -1659,6 +1775,9 @@ push
   .command('vercel')
   .description("Push to a Vercel project's environment variables")
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option(...RECURSIVE_FLAG)
+  .option(...FLATTEN_FLAG)
   .requiredOption('--project <projectId>', 'Vercel project ID')
   .option('--team <teamId>', 'Vercel team ID, for team-owned projects')
   .option(
@@ -1671,32 +1790,40 @@ push
   .command('aws-secrets-manager')
   .description('Push to AWS Secrets Manager (auth via the AWS SDK default credential chain)')
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option('--recursive', 'include every folder below it, as part of the name in the target')
   .option('--prefix <prefix>', 'prepended to every secret name, e.g. "myapp/"')
   .option('--region <region>', 'AWS region (defaults to the SDK default chain)')
-  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .option('--prune', "delete Vaultic-managed entries in the target that aren't in this push")
   .action(wrap(pushAwsSecretsManagerCommand));
 push
   .command('aws-ssm')
   .description('Push to AWS SSM Parameter Store (auth via the AWS SDK default credential chain)')
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option('--recursive', 'include every folder below it, as part of the name in the target')
   .requiredOption('--path <path>', 'Parameter Store path, e.g. "/myapp/prod/"')
   .option('--region <region>', 'AWS region (defaults to the SDK default chain)')
-  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .option('--prune', "delete Vaultic-managed entries in the target that aren't in this push")
   .action(wrap(pushAwsSsmCommand));
 push
   .command('gcp')
   .description('Push to GCP Secret Manager (auth via Application Default Credentials)')
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option('--recursive', 'include every folder below it, as part of the name in the target')
   .requiredOption('--project <project>', 'GCP project ID')
   .option('--prefix <prefix>', 'prepended to every secret ID, e.g. "myapp-"')
-  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .option('--prune', "delete Vaultic-managed entries in the target that aren't in this push")
   .action(wrap(pushGcpCommand));
 push
   .command('azure-keyvault')
   .description('Push to Azure Key Vault (auth via DefaultAzureCredential)')
   .option('-e, --env <environment>')
+  .option(...FOLDER_FLAG)
+  .option('--recursive', 'include every folder below it, as part of the name in the target')
   .requiredOption('--vault <vault>', 'vault name or full vault URL')
-  .option('--prune', 'delete Vaultic-managed entries that no longer exist in this environment')
+  .option('--prune', "delete Vaultic-managed entries in the target that aren't in this push")
   .action(wrap(pushAzureKeyvaultCommand));
 
 const gitIntegration = program
@@ -1752,6 +1879,7 @@ function wrap<A extends unknown[]>(fn: (...args: A) => Promise<void> | void) {
           console.error(`  your role lacks "${err.details.missingPermission}" here; ask a workspace admin to change your role`);
         if (Array.isArray(err.details?.missingPermissions))
           console.error(`  you don't hold: ${(err.details.missingPermissions as string[]).join(', ')}`);
+        if (err.details?.collisions) console.error('  CLI: add --flatten to prefix each key with its folder');
         if (typeof suggestion === 'string')
           console.error(`  suggestion: ${suggestion}`);
         process.exit(err.status === 401 ? 2 : 1);

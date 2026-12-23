@@ -2,9 +2,10 @@ import type { ServiceToken, ServiceTokenCreated } from "../shared/index.js";
 import { parseDurationMs } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig } from "../lib/project-config.js";
-import { workspaceBase } from "../lib/context.js";
+import { parseFolder, workspaceBase } from "../lib/context.js";
 
-export async function tokensCreateCommand(name: string, opts: { env?: string; readOnly?: boolean; expires?: string }) {
+export async function tokensCreateCommand(name: string, opts: { env?: string; path?: string; readOnly?: boolean; expires?: string }) {
+  if (opts.path !== undefined && !opts.env) throw new Error("--path needs --env: folders belong to an environment.");
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const expiresInDays = opts.expires ? parseExpiresDays(opts.expires) : undefined;
@@ -12,6 +13,7 @@ export async function tokensCreateCommand(name: string, opts: { env?: string; re
     name,
     projectSlug: cfg.project,
     environmentSlug: opts.env,
+    folderPath: opts.path === undefined ? undefined : parseFolder(opts.path),
     access: opts.readOnly ? "read" : "write",
     expiresInDays,
   });
@@ -26,7 +28,7 @@ export async function tokensListCommand() {
   const tokens = await api.get<ServiceToken[]>(`${workspaceBase(cfg.workspace)}/tokens`);
   for (const t of tokens) {
     const status = t.revokedAt ? "revoked" : t.expiresAt && new Date(t.expiresAt) < new Date() ? "expired" : "active";
-    console.log(`${t.id}  ${t.name}  ${t.access}  ${status}`);
+    console.log(`${t.id}  ${t.name}  ${t.access}${t.folderPath ? ` ${t.folderPath}` : ""}  ${status}`);
   }
 }
 

@@ -24,11 +24,19 @@ export function cacheListCommand(): void {
     }
     const left = expiresAt(header) - now;
     console.log(
-      `${header.workspace}/${header.project}/${header.environment}  ${header.keyCount} ${header.keyCount === 1 ? "key" : "keys"}  ` +
+      `${header.workspace}/${header.project}/${header.environment}${folderLabel(header.folder)}  ${header.keyCount} ${header.keyCount === 1 ? "key" : "keys"}  ` +
         `saved ${formatDuration(now - header.createdAt)} ago  ${left > 0 ? `expires in ${formatDuration(left)}` : "expired"}  ` +
         `(profile: ${header.profile}, ${header.serverUrl})`
     );
   }
+}
+
+/** " (/db, recursive)" for a copy that isn't just the root folder */
+function folderLabel(folder: string | undefined): string {
+  if (!folder) return "";
+  const q = new URLSearchParams(folder);
+  const parts = [q.get("path") ?? "/", q.get("recursive") && "recursive", q.get("flatten") && `flatten=${q.get("flatten")}`];
+  return ` (${parts.filter(Boolean).join(", ")})`;
 }
 
 function keychainProblem(): string | null {

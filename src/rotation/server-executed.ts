@@ -25,7 +25,7 @@ export function serverExecutedPlugin(name: string): RotationPlugin {
     name,
     async rotate(ctx: RotationContext): Promise<RotationResult> {
       const response = await ctx.api.post<ExecuteRotationResponse>(
-        `${ctx.envBase}/secrets/${ctx.key}/rotate/execute`,
+        `${ctx.envBase}/secrets/${ctx.key}/rotate/execute${ctx.query ?? ''}`,
         { provider: name, options: ctx.options }
       );
       return {
@@ -37,7 +37,7 @@ export function serverExecutedPlugin(name: string): RotationPlugin {
     },
     async retire(ctx: RotationContext): Promise<RetirementResult> {
       const response = await ctx.api.post<RetireRotationResponse>(
-        `${ctx.envBase}/secrets/${ctx.key}/rotate/retire`,
+        `${ctx.envBase}/secrets/${ctx.key}/rotate/retire${ctx.query ?? ''}`,
         { provider: name, options: ctx.options, ...(ctx.force ? { force: true } : {}) }
       );
       return { summary: response.summary };

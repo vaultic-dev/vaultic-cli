@@ -9,7 +9,7 @@ import {
 } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig } from "../lib/project-config.js";
-import { workspaceBase, projectBase } from "../lib/context.js";
+import { parseFolder, workspaceBase, projectBase } from "../lib/context.js";
 import { findCustomRole } from "./roles.js";
 
 type Member = { id: string; email: string };
@@ -34,8 +34,9 @@ export function formatRemaining(iso: string, now: Date = new Date()): string {
 
 export async function accessGrantCommand(
   email: string,
-  opts: { role?: GrantRole; customRole?: string; env?: string; expires?: string }
+  opts: { role?: GrantRole; customRole?: string; env?: string; path?: string; expires?: string }
 ) {
+  if (opts.path !== undefined && !opts.env) throw new Error("--path needs --env: folders belong to an environment.");
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const member = await findMember(api, cfg.workspace, email);
@@ -44,11 +45,12 @@ export async function accessGrantCommand(
   const grant = await api.post<AccessGrant>(`${projectBase(cfg)}/access-grants`, {
     memberId: member.id,
     environmentSlug: opts.env,
+    folderPath: opts.path === undefined ? undefined : parseFolder(opts.path),
     ...(customRoleId ? { customRoleId } : { role: opts.role ?? "developer" }),
     ...(opts.expires ? { expiresAt: expiresAtFrom(opts.expires) } : {}),
   });
   console.log(
-    `Granted ${email} ${grant.customRoleName ?? grant.role} on ${cfg.project}${grant.environmentSlug ? `/${grant.environmentSlug}` : " (whole project)"}` +
+    `Granted ${email} ${grant.customRoleName ?? grant.role} on ${cfg.project}${grant.environmentSlug ? `/${grant.environmentSlug}${grant.folderPath ?? ""}` : " (whole project)"}` +
       (grant.expiresAt ? `, expires ${grant.expiresAt}` : "")
   );
 }
@@ -63,7 +65,7 @@ export async function accessListCommand() {
   }
   for (const g of grants) {
     const expiry = g.expiresAt ? `expires ${formatRemaining(g.expiresAt)}` : "permanent";
-    console.log(`${g.id}  ${g.memberEmail}  ${g.customRoleName ?? g.role}  ${g.environmentSlug ?? "(whole project)"}  ${expiry}`);
+    console.log(`${g.id}  ${g.memberEmail}  ${g.customRoleName ?? g.role}  ${g.environmentSlug ? `${g.environmentSlug}${g.folderPath ?? ""}` : "(whole project)"}  ${expiry}`);
   }
 }
 

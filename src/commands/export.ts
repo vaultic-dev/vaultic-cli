@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ProjectConfig } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
-import { envBase } from "../lib/context.js";
+import { envBase, folderSelection } from "../lib/context.js";
 import { EnvironmentSource, parseOfflineMode, type OfflineOptions } from "../lib/environment-source.js";
 import {
   renderFile,
@@ -19,7 +19,11 @@ import { assertNotMounted } from "../lib/mount/state.js";
 export interface ExportOptions extends OfflineOptions {
   env?: string;
   format?: ExportFormat;
+  /** the output file; the secret folder is `folder` */
   path?: string;
+  folder?: string;
+  recursive?: boolean;
+  flatten?: boolean;
   noHeader?: boolean;
   check?: boolean;
   /** appsettings format only: namespace every exported secret under one top-level key */
@@ -39,9 +43,10 @@ export async function exportCommand(opts: ExportOptions) {
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
   if (opts.check && parseOfflineMode(opts.offline) === "only") throw new Error("--check compares with the server, so it can't be used with --offline=only.");
+  const folder = folderSelection(cfg, { ...opts, path: opts.folder });
   const all = opts.check
-    ? await api.exportEnvironment(envBase(cfg, env), "status")
-    : (await new EnvironmentSource(api, cfg, env, "export", opts).load()).values;
+    ? await api.exportEnvironment(envBase(cfg, env), "status", folder)
+    : (await new EnvironmentSource(api, cfg, env, "export", opts, folder).load()).values;
 
   const exportCfg = cfg.export ?? {};
   const format: ExportFormat = opts.format ?? exportCfg.format ?? "dotenv";

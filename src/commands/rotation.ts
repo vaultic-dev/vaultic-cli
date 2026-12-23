@@ -10,7 +10,7 @@ import {
 } from '../shared/index.js';
 import { ApiClient, ApiError } from '../lib/api.js';
 import { requireProjectConfig, resolveEnvironment } from '../lib/project-config.js';
-import { envBase } from '../lib/context.js';
+import { secretRef, type SecretRef } from '../lib/context.js';
 import { fetchRotationProviders } from '../rotation/index.js';
 
 /** Stored rotation configs and the provider catalog (docs/feature/10-more-rotation-providers.md). */
@@ -90,8 +90,8 @@ export async function rotationProvidersCommand(opts: { json?: boolean }) {
   console.log(providers.map(describeProvider).join('\n\n'));
 }
 
-function configPath(key: string, env: string): string {
-  return `${envBase(requireProjectConfig(), env)}/secrets/${key}/rotation-config`;
+function refOf(key: string, env: string, folder: string | undefined): SecretRef {
+  return secretRef(requireProjectConfig(), env, key, folder);
 }
 
 export function printRotationConfig(c: RotationConfig): void {
@@ -114,6 +114,7 @@ export function printRotationConfig(c: RotationConfig): void {
 
 export interface RotationSetOptions {
   env?: string;
+  path?: string;
   provider: string;
   option?: Record<string, string>;
   every?: string;
@@ -142,7 +143,7 @@ export async function secretsRotationSetCommand(key: string, opts: RotationSetOp
   const options = await resolveOptionValues(opts.option ?? {});
   let config: RotationConfig;
   try {
-    config = await api.put<RotationConfig>(configPath(key, env), buildRotationConfigBody(opts, options));
+    config = await api.put<RotationConfig>(refOf(key, env, opts.path).url('/rotation-config'), buildRotationConfigBody(opts, options));
   } catch (e) {
     if (e instanceof ApiError && e.details?.code === 'cutover_acknowledgement_required') {
       throw new Error(`${e.message}\n(CLI: add --acknowledge-cutover)`);
@@ -156,9 +157,9 @@ export async function secretsRotationSetCommand(key: string, opts: RotationSetOp
   printRotationConfig(config);
 }
 
-export async function secretsRotationShowCommand(key: string, opts: { env?: string; json?: boolean }) {
+export async function secretsRotationShowCommand(key: string, opts: { env?: string; path?: string; json?: boolean }) {
   const env = resolveEnvironment(opts.env);
-  const config = await new ApiClient().get<RotationConfig>(configPath(key, env));
+  const config = await new ApiClient().get<RotationConfig>(refOf(key, env, opts.path).url('/rotation-config'));
   if (opts.json) {
     console.log(JSON.stringify(config, null, 2));
     return;
@@ -166,26 +167,28 @@ export async function secretsRotationShowCommand(key: string, opts: { env?: stri
   printRotationConfig(config);
 }
 
-export async function secretsRotationUnsetCommand(key: string, opts: { env?: string }) {
+export async function secretsRotationUnsetCommand(key: string, opts: { env?: string; path?: string }) {
   const env = resolveEnvironment(opts.env);
-  await new ApiClient().delete(configPath(key, env));
-  console.log(`Removed the rotation config of ${key} in ${env} (stored credentials deleted).`);
+  const ref = refOf(key, env, opts.path);
+  await new ApiClient().delete(ref.url('/rotation-config'));
+  console.log(`Removed the rotation config of ${ref.name} in ${env} (stored credentials deleted).`);
 }
 
-export async function secretsRotationRunCommand(key: string, opts: { env?: string; json?: boolean }) {
+export async function secretsRotationRunCommand(key: string, opts: { env?: string; path?: string; json?: boolean }) {
   const env = resolveEnvironment(opts.env);
-  const result = await new ApiClient().post<RunRotationResponse>(`${configPath(key, env)}/run`);
+  const ref = refOf(key, env, opts.path);
+  const result = await new ApiClient().post<RunRotationResponse>(ref.url('/rotation-config/run'));
   if (opts.json) {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
   console.log(result.summary);
-  console.log(`Stored as v${result.version} of ${key} in ${env}.`);
+  console.log(`Stored as v${result.version} of ${ref.name} in ${env}.`);
   if (result.previousCredential === 'cutover') {
     console.log('Warning: the previous credential stopped working when this ran.');
   } else if (result.retireAt) {
     console.log(`The previous credential will be retired automatically at ${result.retireAt} (once every known consumer has the new value).`);
   } else if (result.supportsRetire) {
-    console.log(`The previous credential is still valid. Retire it once consumers have the new value:\n  vaultic secrets retire ${key} --provider ${result.provider} -e ${env}`);
+    console.log(`The previous credential is still valid. Retire it once consumers have the new value:\n  vaultic secrets retire ${ref.name} --provider ${result.provider} -e ${env}`);
   }
 }

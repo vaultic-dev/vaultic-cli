@@ -33,6 +33,9 @@ vaultic secrets set FOO bar        # stored encrypted server-side, versioned
 vaultic secrets list               # masked by default
 vaultic secrets list --reveal      # explicit reveal, audited separately from list/read
 
+vaultic secrets set HOST db.internal --path /db   # inside a folder of the environment
+vaultic secrets get /db/HOST --reveal
+
 vaultic run -- printenv FOO        # injects secrets as env vars into the subprocess -> "bar"
 vaultic run --mount .env -- npm run dev   # also serves .env from memory, never written to disk
 vaultic export                     # writes .env (dotenv format) with a checksum header
@@ -50,13 +53,14 @@ otherwise it defaults to `http://localhost:4000`.
 | Auth | `login`, `logout`, `whoami` |
 | Project setup | `init` (writes `.vaultic.yaml`) |
 | Secrets | `secrets list/get/set/delete/history/rollback/rename/rotate/retire/substitute`, `secrets override set/clear`, `rotation-providers` |
+| Folders | `folders list/create/move/delete`, `folders imports list/add/remove`; `--path <folder>` on `secrets …`, `run`, `mount`, `import`, `env diff/promote`; `--folder <folder>` on `export`, `status`, `sync`, `push`; `--recursive` and `--flatten` to read several folders at once |
 | Local file sync | `run`, `mount`, `export`, `import`, `status`, `sync` |
 | Offline cache | `cache list/clear`, `--offline auto/never/only` on `run`, `export` and `secrets substitute` |
 | Environments | `env list/create/duplicate/diff/promote/lock/unlock/proposals/approve/reject` |
 | Environment history & restore | `env history`, `env restore --at/--snapshot`, `env snapshot create/list/rm`, `env diff <env> --at` |
 | Workspace | `workspace invite/invites/revoke-invite/members/set-role/remove-member/accept-invite` (`set-role <email> --custom <role>` for a custom role) |
 | Custom roles | `workspace roles list/show/permissions/create/delete` |
-| Access grants | `access grant/list/revoke` (`access grant --expires 8h` for a temporary grant, `--custom-role <role>` for a custom role) |
+| Access grants | `access grant/list/revoke` (`access grant --expires 8h` for a temporary grant, `--env <env> --path <folder>` for one folder, `--custom-role <role>` for a custom role) |
 | Time-bound access requests | `access request/requests/approve/deny/cancel/end/extend/review`, `access policy list/set/delete` |
 | Service tokens | `tokens create/list/revoke` |
 | Sharing | `share <key>` — one-time/limited-view unauthenticated link |

@@ -1,6 +1,6 @@
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
-import { envBase } from "../lib/context.js";
+import { envBase, folderSelection } from "../lib/context.js";
 import { GithubClient, encryptForGithub } from "../integrations/github.js";
 import { VercelClient } from "../integrations/vercel.js";
 import {
@@ -9,6 +9,9 @@ import {
   type ManagedSyncPlan,
   sourceTagValue,
   toAzureSecretName,
+  cloudSecretNames,
+  type CloudSyncTarget,
+  type ProjectConfig,
 } from "../shared/index.js";
 import { AwsSecretsManagerClient } from "../integrations/aws-secrets-manager.js";
 import { AwsSsmClient } from "../integrations/aws-ssm.js";
@@ -17,6 +20,10 @@ import { AzureKeyVaultClient } from "../integrations/azure-keyvault.js";
 
 export interface PushGithubOptions {
   env?: string;
+  folder?: string;
+  recursive?: boolean;
+  /** these targets have no folders: name /db/HOST DB__HOST */
+  flatten?: boolean;
   owner: string;
   repo: string;
   /** name of a GitHub *Environment* to push into instead of repo-level secrets */
@@ -28,7 +35,7 @@ export async function pushGithubCommand(opts: PushGithubOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push", folderSelection(cfg, { ...opts, path: opts.folder }));
 
   const token = opts.token ?? process.env.GITHUB_TOKEN;
   if (!token) {
@@ -54,6 +61,10 @@ export async function pushGithubCommand(opts: PushGithubOptions) {
 
 export interface PushVercelOptions {
   env?: string;
+  folder?: string;
+  recursive?: boolean;
+  /** these targets have no folders: name /db/HOST DB__HOST */
+  flatten?: boolean;
   project: string;
   team?: string;
   target?: string;
@@ -64,7 +75,7 @@ export async function pushVercelCommand(opts: PushVercelOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push", folderSelection(cfg, { ...opts, path: opts.folder }));
 
   const token = opts.token ?? process.env.VERCEL_TOKEN;
   if (!token) {
@@ -97,8 +108,28 @@ function summarizeManagedPush(target: string, plan: ManagedSyncPlan, pruned: boo
   return `${summary}. ${plan.toDelete.length} stale ${noun} not in this environment — rerun with --prune to remove.`;
 }
 
+/** The values to push, under the names the target gives them. With --recursive a folder becomes part
+ *  of the name the way cloud sync writes it (AWS "db/HOST", GCP "db__HOST", Azure "db--HOST"). */
+async function exportForCloud(
+  api: ApiClient,
+  cfg: ProjectConfig,
+  env: string,
+  target: CloudSyncTarget,
+  opts: { folder?: string; recursive?: boolean }
+): Promise<Record<string, string>> {
+  const folder = folderSelection(cfg, { path: opts.folder, recursive: opts.recursive });
+  const secrets = await api.exportEnvironment(envBase(cfg, env), "push", {
+    ...folder,
+    flatten: folder.recursive ? "none" : undefined,
+  });
+  const names = cloudSecretNames(target, Object.keys(secrets));
+  return Object.fromEntries(Object.entries(secrets).map(([name, value]) => [names.get(name)!, value]));
+}
+
 export interface PushAwsSecretsManagerOptions {
   env?: string;
+  folder?: string;
+  recursive?: boolean;
   prefix?: string;
   region?: string;
   prune?: boolean;
@@ -108,7 +139,7 @@ export async function pushAwsSecretsManagerCommand(opts: PushAwsSecretsManagerOp
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
+  const secrets = await exportForCloud(api, cfg, env, "aws-secrets-manager", opts);
 
   const client = new AwsSecretsManagerClient({
     region: opts.region,
@@ -128,6 +159,8 @@ export async function pushAwsSecretsManagerCommand(opts: PushAwsSecretsManagerOp
 
 export interface PushAwsSsmOptions {
   env?: string;
+  folder?: string;
+  recursive?: boolean;
   path: string;
   region?: string;
   prune?: boolean;
@@ -137,7 +170,7 @@ export async function pushAwsSsmCommand(opts: PushAwsSsmOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
+  const secrets = await exportForCloud(api, cfg, env, "aws-ssm", opts);
 
   const client = new AwsSsmClient({
     region: opts.region,
@@ -156,6 +189,8 @@ export async function pushAwsSsmCommand(opts: PushAwsSsmOptions) {
 
 export interface PushGcpOptions {
   env?: string;
+  folder?: string;
+  recursive?: boolean;
   project: string;
   prefix?: string;
   prune?: boolean;
@@ -165,7 +200,7 @@ export async function pushGcpCommand(opts: PushGcpOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
+  const secrets = await exportForCloud(api, cfg, env, "gcp", opts);
 
   const client = new GcpSecretManagerClient({
     project: opts.project,
@@ -184,6 +219,8 @@ export async function pushGcpCommand(opts: PushGcpOptions) {
 
 export interface PushAzureKeyvaultOptions {
   env?: string;
+  folder?: string;
+  recursive?: boolean;
   vault: string;
   prune?: boolean;
 }
@@ -192,7 +229,7 @@ export async function pushAzureKeyvaultCommand(opts: PushAzureKeyvaultOptions) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const secrets = await api.exportEnvironment(envBase(cfg, env), "push");
+  const secrets = await exportForCloud(api, cfg, env, "azure-keyvault", opts);
 
   const byAzureName = new Map<string, string>();
   for (const key of Object.keys(secrets)) {

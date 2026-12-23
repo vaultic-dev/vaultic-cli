@@ -14,7 +14,7 @@ import {
 } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig } from "../lib/project-config.js";
-import { projectBase } from "../lib/context.js";
+import { parseFolder, projectBase, query } from "../lib/context.js";
 
 export async function envListCommand() {
   const cfg = requireProjectConfig();
@@ -93,24 +93,31 @@ export async function envDuplicateCommand(
   console.log(`Duplicated "${source}" -> "${target}" (${mode})`);
 }
 
-export async function envDiffCommand(from: string, to: string, opts: { reveal?: boolean }) {
+/** Without --path a diff or promote covers every folder, whatever `path:` .vaultic.yaml sets. */
+function diffQuery(from: string, to: string, opts: { path?: string; reveal?: boolean }): string {
+  const base = query({ from, to, reveal: opts.reveal });
+  // Not left to query(), which drops "/": here the root folder and no folder are different requests.
+  return opts.path === undefined ? base : `${base}&path=${encodeURIComponent(parseFolder(opts.path))}`;
+}
+
+export async function envDiffCommand(from: string, to: string, opts: { reveal?: boolean; path?: string }) {
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const diff = await api.get<EnvironmentDiff>(
-    `${projectBase(cfg)}/diff?from=${from}&to=${to}${opts.reveal ? "&reveal=true" : ""}`
+    `${projectBase(cfg)}/diff${diffQuery(from, to, opts)}`
   );
-  console.log(`Diff ${from} -> ${to}`);
+  console.log(`Diff ${from} -> ${to}${opts.path ? ` (${opts.path})` : ""}`);
   console.log(`  added:     ${diff.added.join(", ") || "(none)"}`);
   console.log(`  removed:   ${diff.removed.join(", ") || "(none)"}`);
   console.log(`  changed:   ${diff.changed.join(", ") || "(none)"}`);
   console.log(`  unchanged: ${diff.unchanged.join(", ") || "(none)"}`);
 }
 
-export async function envPromoteCommand(from: string, to: string, opts: { yes?: boolean }) {
+export async function envPromoteCommand(from: string, to: string, opts: { yes?: boolean; path?: string }) {
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const base = projectBase(cfg);
-  const diff = await api.get<EnvironmentDiff>(`${base}/diff?from=${from}&to=${to}`);
+  const diff = await api.get<EnvironmentDiff>(`${base}/diff${diffQuery(from, to, { path: opts.path })}`);
 
   const toCreate = diff.removed; // present in `from`, missing in `to`
   const toUpdate = diff.changed;
@@ -137,7 +144,10 @@ export async function envPromoteCommand(from: string, to: string, opts: { yes?: 
     }
   }
 
-  const result = await api.post<PromoteEnvironmentResult>(`${base}/environments/${from}/promote`, { to });
+  const result = await api.post<PromoteEnvironmentResult>(`${base}/environments/${from}/promote`, {
+    to,
+    path: opts.path === undefined ? undefined : parseFolder(opts.path),
+  });
   console.log(`Promoted ${result.promoted.length} key(s) to "${to}".`);
 }
 

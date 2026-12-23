@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ExportClient } from "../shared/index.js";
+import { query, type FolderSelection } from "./context.js";
 import { loadCredentials, DEFAULT_SERVER_URL } from "./credentials.js";
 import {
   getWorkloadToken,
@@ -141,17 +142,18 @@ export class ApiClient {
   }
   /** `GET .../export`: every resolved value in the environment at `envPath`. `client` says what the
    *  values are for; the server audits it and may refuse plaintext uses (`forbid_plaintext_export`). */
-  exportEnvironment(envPath: string, client: ExportClient): Promise<Record<string, string>> {
-    return this.request("GET", `${envPath}/export`, undefined, { "x-vaultic-client": client });
+  exportEnvironment(envPath: string, client: ExportClient, folder: FolderSelection = {}): Promise<Record<string, string>> {
+    return this.request("GET", `${envPath}/export${query({ ...folder })}`, undefined, { "x-vaultic-client": client });
   }
   /** `exportEnvironment` for polling: `values` is null when nothing changed since `etag`. An
    *  unchanged poll writes no audit entry on the server. */
   async exportEnvironmentIfChanged(
     envPath: string,
     client: ExportClient,
-    etag: string | null
+    etag: string | null,
+    folder: FolderSelection = {}
   ): Promise<{ values: Record<string, string> | null; etag: string | null; offline: OfflinePolicy | null }> {
-    const res = await this.sendAuthed("GET", `${envPath}/export`, undefined, {
+    const res = await this.sendAuthed("GET", `${envPath}/export${query({ ...folder })}`, undefined, {
       "x-vaultic-client": client,
       ...(etag ? { "if-none-match": etag } : {}),
     });

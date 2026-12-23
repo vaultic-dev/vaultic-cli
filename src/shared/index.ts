@@ -4,6 +4,8 @@ export * from './entitlements.js';
 export * from './permissions.js';
 export * from './audit-streams.js';
 export * from './rotation-configs.js';
+export * from './secret-folders.js';
+import { ROOT_FOLDER, SecretFolderPathSchema } from './secret-folders.js';
 import { PlanIdSchema } from './entitlements.js';
 export * from './cloud-sync.js';
 export * from './token-access.js';
@@ -300,6 +302,8 @@ export const CreateAccessGrantRequestSchema = z.object({
   memberId: z.string(),
   /** omit for a project-wide grant; set to scope the grant to one environment */
   environmentSlug: z.string().optional(),
+  /** limits the grant to this folder and everything below it; requires `environmentSlug` */
+  folderPath: SecretFolderPathSchema.optional(),
   role: GrantRoleSchema.optional(),
   /** project-scope custom role; replaces `role` */
   customRoleId: z.string().optional(),
@@ -317,6 +321,8 @@ export const AccessGrantSchema = z.object({
   projectId: z.string(),
   environmentId: z.string().nullable(),
   environmentSlug: z.string().nullable(),
+  /** null = the whole environment (or project) */
+  folderPath: z.string().nullable().default(null),
   role: GrantRoleSchema,
   createdAt: z.string(),
   /** null = permanent */
@@ -366,6 +372,10 @@ export const SecretSummarySchema = z.object({
   id: z.string(),
   environmentId: z.string(),
   key: z.string(),
+  /** docs/features/14-folders.md — "/" is the root folder */
+  folderPath: z.string().default(ROOT_FOLDER),
+  /** set when the secret comes from a folder import rather than this folder itself */
+  importedFrom: z.object({ environmentSlug: z.string(), path: z.string() }).nullable().optional(),
   visibility: SecretVisibilitySchema,
   /** absent when `visibility` is `restricted` and the requesting actor is a `user` — the
    *  value (not even its masked trailing characters) is withheld entirely. See `restricted`. */
@@ -467,6 +477,7 @@ export const TrashedSecretSchema = z.object({
   id: z.string(),
   environmentId: z.string(),
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
   typeHint: SecretTypeHintSchema,
   note: z.string().nullable(),
   version: z.number().int(),
@@ -628,6 +639,8 @@ export const ServiceTokenSchema = z.object({
   workspaceId: z.string(),
   projectId: z.string().nullable(),
   environmentId: z.string().nullable(),
+  /** null = every folder in scope */
+  folderPath: z.string().nullable().default(null),
   access: TokenAccessSchema,
   secretsAccess: z.boolean(),
   certificatesAccess: z.boolean(),
@@ -953,6 +966,8 @@ export const PromoteEnvironmentRequestSchema = z.object({
   /** Restrict the promote to this subset of keys (still bounded by the from/to diff — a key not
    *  actually changed is a no-op even if listed). Omit to promote every changed/missing key. */
   keys: z.array(z.string()).optional(),
+  /** promote only this folder and everything below it; omitted = the whole environment */
+  path: SecretFolderPathSchema.optional(),
 });
 export type PromoteEnvironmentRequest = z.infer<
   typeof PromoteEnvironmentRequestSchema
@@ -1027,9 +1042,15 @@ export type UpdateSecretMetadataRequest = z.infer<
   typeof UpdateSecretMetadataRequestSchema
 >;
 
-export const RenameSecretRequestSchema = z.object({
-  newKey: SecretKeySchema,
-});
+export const RenameSecretRequestSchema = z
+  .object({
+    newKey: SecretKeySchema.optional(),
+    /** moves the secret to this folder */
+    newPath: SecretFolderPathSchema.optional(),
+  })
+  .refine(v => v.newKey !== undefined || v.newPath !== undefined, {
+    message: 'provide newKey, newPath, or both',
+  });
 export type RenameSecretRequest = z.infer<typeof RenameSecretRequestSchema>;
 
 export const SetPersonalOverrideRequestSchema = z.object({
@@ -1182,6 +1203,8 @@ export const CreateServiceTokenRequestSchema = z
     name: z.string().min(1),
     projectSlug: z.string().optional(),
     environmentSlug: z.string().optional(),
+    /** limits the token to this folder and everything below it; requires `environmentSlug` */
+    folderPath: SecretFolderPathSchema.optional(),
     access: TokenAccessSchema.default('read'),
     expiresInDays: z.number().int().positive().optional(),
     secretsAccess: z.boolean().default(true),
@@ -1198,13 +1221,15 @@ export type CreateServiceTokenRequest = z.infer<
 export const ImportSecretsRequestSchema = z.object({
   secrets: z.record(z.string(), z.string()),
   prefix: z.string().optional(),
+  /** destination folder */
+  path: SecretFolderPathSchema.default(ROOT_FOLDER),
   overwrite: z.boolean().default(false),
   /** Free-text provenance tag (e.g. `import:doppler`), recorded on the resulting SecretVersion
    *  and AuditLogEntry rows — see docs/features/migration-importers.md. Omitted for a plain
    *  `vaultic import <file>`, so existing callers are unaffected. */
   source: z.string().max(64).optional(),
 });
-export type ImportSecretsRequest = z.infer<typeof ImportSecretsRequestSchema>;
+export type ImportSecretsRequest = z.input<typeof ImportSecretsRequestSchema>;
 
 /** Import source kinds `vaultic import <source>` supports — see
  *  docs/features/migration-importers.md. Exported so CLI dispatch and docs generation share one
@@ -1296,6 +1321,8 @@ export const ProjectConfigSchema = z.object({
   workspace: z.string(),
   project: z.string(),
   default_environment: z.string().default('development'),
+  /** folder used when a command gets no `--path` */
+  path: SecretFolderPathSchema.optional(),
   branch_mapping: z.record(z.string(), z.string()).optional(),
   export: z
     .object({
@@ -1358,6 +1385,7 @@ const SecretsHealthLocationSchema = z.object({
 
 export const StaleSecretSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
   /** rotatedAt if ever rotated, otherwise the most recent version's createdAt — same
    *  definition as `SecretSummary.lastRotatedAt`. */
   lastChangedAt: z.string(),
@@ -1366,6 +1394,7 @@ export type StaleSecret = z.infer<typeof StaleSecretSchema>;
 
 export const ExpiredReminderSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
   state: z.enum(['expired', 'rotation_due']),
   expiresAt: z.string().nullable(),
   rotationReminderIntervalDays: z.number().int().nullable(),
@@ -1394,6 +1423,7 @@ export type SecretsHealth = z.infer<typeof SecretsHealthSchema>;
  *  value itself, only the fact that these secrets share *a* value. */
 export const DuplicateValueMemberSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
 });
 export type DuplicateValueMember = z.infer<typeof DuplicateValueMemberSchema>;
 
@@ -1434,6 +1464,7 @@ export type SearchSecretsByValueRequest = z.infer<
  *  exists, never echoes the value (or the search input) back. */
 export const SecretValueMatchSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
 });
 export type SecretValueMatch = z.infer<typeof SecretValueMatchSchema>;
 
@@ -1453,6 +1484,7 @@ export type SearchSecretsByValueResponse = z.infer<
  *  the resolved value — this feature never surfaces anyone's secret value. */
 export const SecretReferenceUsageSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
   referenceText: z.string(),
 });
 export type SecretReferenceUsage = z.infer<typeof SecretReferenceUsageSchema>;
@@ -1512,6 +1544,7 @@ export type SecretConsumersResponse = z.infer<
  *  `SecretReferenceUsageSchema`'s one-level reverse lookup. */
 export const SecretDependentSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
   referenceText: z.string(),
   /** 1 = directly references the target; 2+ = reaches it through intermediate secrets. */
   depth: z.number().int(),
@@ -1531,6 +1564,7 @@ export type SecretDependentsResponse = z.infer<
  *  since the summary only needs to say *how many* and *which*, not *how*. */
 export const BlastRadiusDependentSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
 });
 export type BlastRadiusDependent = z.infer<typeof BlastRadiusDependentSchema>;
 
@@ -1546,6 +1580,7 @@ export type BlastRadiusConsumer = z.infer<typeof BlastRadiusConsumerSchema>;
  *  days) rather than every consumer ever, since this is a confirmation prompt, not a report. */
 export const BlastRadiusSchema = z.object({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
   dependents: z.array(BlastRadiusDependentSchema),
   dependentsIncomplete: z.boolean(),
   /** consumers seen within the last 7 days, most recent first — capped at 10 for the prompt;
@@ -1569,6 +1604,7 @@ export const DEFAULT_UNUSED_SECRET_DAYS = 90;
 
 export const UnusedSecretSchema = SecretsHealthLocationSchema.extend({
   key: z.string(),
+  folderPath: z.string().default(ROOT_FOLDER),
   /** null means never read since `Secret.lastReadAt` existed (see that column's doc comment) —
    *  distinct from "not read in `days`", which also covers this case. */
   lastReadAt: z.string().nullable(),
@@ -1602,11 +1638,12 @@ export const BulkDeleteUnusedSecretsRequestSchema = z.object({
         projectSlug: SlugSchema,
         environmentSlug: SlugSchema,
         key: z.string(),
+        folderPath: SecretFolderPathSchema.default(ROOT_FOLDER),
       })
     )
     .min(1),
 });
-export type BulkDeleteUnusedSecretsRequest = z.infer<
+export type BulkDeleteUnusedSecretsRequest = z.input<
   typeof BulkDeleteUnusedSecretsRequestSchema
 >;
 

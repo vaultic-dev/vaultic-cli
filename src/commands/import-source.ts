@@ -1,9 +1,9 @@
 import { readFileSync, existsSync } from "node:fs";
 import prompts from "prompts";
 import { IMPORT_SOURCE_KINDS, type ImportSourceKind, type Project, type Environment } from "../shared/index.js";
-import { ApiClient } from "../lib/api.js";
+import { ApiClient, ApiError } from "../lib/api.js";
 import { loadProjectConfig } from "../lib/project-config.js";
-import { workspaceBase, projectBase } from "../lib/context.js";
+import { parseFolder, workspaceBase, projectBase } from "../lib/context.js";
 import { normalizeImportKey, pooledMap, type ImportSource, type SourceNode } from "../lib/import-source.js";
 import { DopplerSource } from "../integrations/import-sources/doppler.js";
 import { VaultSource } from "../integrations/import-sources/vault.js";
@@ -25,6 +25,8 @@ export interface ImportSourceOptions {
   map?: string;
   project?: string;
   env?: string;
+  /** destination folder, in every destination environment */
+  path?: string;
   prefix?: string;
   stripPrefix?: string;
   overwrite?: boolean;
@@ -168,6 +170,7 @@ export async function buildPlan(
     byDestination.set(key, list);
   }
 
+  const folder = opts.path === undefined ? undefined : parseFolder(opts.path);
   const environmentCache = new Map<string, Set<string>>();
 
   return pooledMap(Array.from(byDestination.entries()), concurrency, async ([, group]) => {
@@ -182,7 +185,11 @@ export async function buildPlan(
     }
 
     const existingValues: Record<string, string> = projectExists && environmentExists
-      ? await api.exportEnvironment(envPath(workspace, project, environment), "import")
+      ? await api.exportEnvironment(envPath(workspace, project, environment), "import", { path: folder }).catch((err) => {
+          // Importing into a new folder creates it.
+          if (folder !== undefined && err instanceof ApiError && err.status === 404) return {};
+          throw err;
+        })
       : {};
 
     const renames: Array<{ from: string; to: string }> = [];
@@ -308,11 +315,13 @@ async function writeDestination(
   api: ApiClient,
   workspace: string,
   kind: ImportSourceKind,
-  plan: DestinationPlan
+  plan: DestinationPlan,
+  folder?: string
 ): Promise<{ created: string[]; updated: string[]; skipped: string[] }> {
   return api.post(`${envPath(workspace, plan.project, plan.environment)}/secrets/import`, {
     secrets: { ...plan.toCreate, ...plan.toUpdate },
     overwrite: true,
+    path: folder,
     source: `import:${kind}`,
   });
 }
@@ -424,7 +433,7 @@ export async function importSourceCommand(kindArg: string, opts: ImportSourceOpt
     const label = `${plan.project}/${plan.environment}`;
     try {
       await ensureDestination(api, workspace, plan);
-      const result = await writeDestination(api, workspace, kind, plan);
+      const result = await writeDestination(api, workspace, kind, plan, opts.path === undefined ? undefined : parseFolder(opts.path));
       succeeded.push(label);
       if (!opts.json) {
         console.log(`  ${label}: ${result.created.length} created, ${result.updated.length} updated`);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SecretFolderPathSchema } from './secret-folders.js';
 import { CLOUD_SYNC_TARGETS } from './cloud-sync.js';
 
 /**
@@ -172,6 +173,8 @@ export const PolicySchema = z.object({
   workspaceId: z.string(),
   projectId: z.string().nullable(),
   environmentId: z.string().nullable(),
+  /** limits the policy to this folder (and below) in every environment it covers */
+  folderPath: z.string().nullable().default(null),
   name: z.string(),
   description: z.string().nullable(),
   effect: PolicyEffectSchema,
@@ -192,6 +195,8 @@ export const CreatePolicyRequestSchema = z.object({
    *  for a workspace-wide policy. */
   projectSlug: z.string().optional(),
   environmentSlug: z.string().optional(),
+  /** Folder scope; unlike a grant's it may be combined with any project/environment scope. */
+  folderPath: SecretFolderPathSchema.optional(),
   effect: PolicyEffectSchema.default('block'),
   enabled: z.boolean().default(true),
   rules: PolicyRulesSchema,
@@ -241,6 +246,7 @@ export type PolicyViolationResult = z.infer<typeof PolicyViolationResultSchema>;
 export const EvaluatePolicyRequestSchema = z.object({
   projectSlug: z.string().optional(),
   environmentSlug: z.string().optional(),
+  folderPath: SecretFolderPathSchema.optional(),
   effect: PolicyEffectSchema.default('block'),
   rules: PolicyRulesSchema,
 });

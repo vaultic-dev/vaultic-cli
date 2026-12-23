@@ -23,6 +23,8 @@ export interface RotationContext {
   api: import('../lib/api.js').ApiClient;
   /** `/workspaces/:ws/projects/:project/environments/:env` base path for the current context */
   envBase: string;
+  /** the secret's folder as a query string ("?path=%2Fdb"); absent for the root folder */
+  query?: string;
   /** retire only: retire even though a known consumer hasn't confirmed the new value */
   force?: boolean;
 }

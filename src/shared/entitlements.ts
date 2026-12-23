@@ -90,6 +90,10 @@ export interface PlanEntitlements {
     /** Offline CLI cache (docs/feature/13-offline-cache.md) — gates choosing a max age other
      *  than 24h. Turning the cache on at 24h, or off, works on every plan. */
     offlineCachePolicy: boolean;
+    /** Folder permissions (docs/features/14-folders.md) — gates creating a folder-scoped access
+     *  grant, service token or workload trust rule. Folders themselves work on every plan, and
+     *  existing folder scopes stay enforced after a downgrade. */
+    folderPermissions: boolean;
   };
 }
 
@@ -141,6 +145,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       customRoles: false,
       auditStreaming: false,
       offlineCachePolicy: false,
+      folderPermissions: false,
     },
   },
   TEAM: {
@@ -169,6 +174,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       customRoles: true,
       auditStreaming: true,
       offlineCachePolicy: true,
+      folderPermissions: true,
     },
   },
 };

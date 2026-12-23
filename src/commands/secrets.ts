@@ -27,7 +27,17 @@ import {
   requireProjectConfig,
   resolveEnvironment,
 } from '../lib/project-config.js';
-import { envBase, workspaceBase } from '../lib/context.js';
+import {
+  envBase,
+  folderSelection,
+  nameOf,
+  parseFolder,
+  query,
+  resolveFolder,
+  secretRef,
+  workspaceBase,
+  type SecretRef,
+} from '../lib/context.js';
 import { EnvironmentSource, type OfflineOptions } from '../lib/environment-source.js';
 import { secretLifecycleStatus } from '../lib/secret-lifecycle.js';
 import { getRotationPlugin } from '../rotation/index.js';
@@ -75,12 +85,14 @@ function annotate(s: {
   inheritedFrom?: string | null;
   hasPersonalOverride?: boolean;
   isReference?: boolean;
+  importedFrom?: { environmentSlug: string; path: string } | null;
   expiresAt?: string | null;
   rotationReminderIntervalDays?: number | null;
   lastRotatedAt?: string | null;
 }): string {
   const tags: string[] = [];
   if (s.inheritedFrom) tags.push(`inherited from ${s.inheritedFrom}`);
+  if (s.importedFrom) tags.push(`imported from ${s.importedFrom.environmentSlug}:${s.importedFrom.path}`);
   if (s.hasPersonalOverride) tags.push('personal override active');
   if (s.isReference) tags.push('reference');
   const { expiry, rotationDue } = secretLifecycleStatus(s);
@@ -215,6 +227,8 @@ function displayValue(
 
 export async function secretsListCommand(opts: {
   env?: string;
+  path?: string;
+  recursive?: boolean;
   reveal?: boolean;
   json?: boolean;
 }) {
@@ -222,7 +236,7 @@ export async function secretsListCommand(opts: {
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
   const secrets = await api.get<SecretSummary[]>(
-    `${envBase(cfg, env)}/secrets`
+    `${envBase(cfg, env)}/secrets${query({ path: resolveFolder(cfg, opts.path), recursive: opts.recursive })}`
   );
 
   if (opts.reveal) {
@@ -234,7 +248,7 @@ export async function secretsListCommand(opts: {
           s.restricted
             ? s
             : api.post<SecretRevealed>(
-                `${envBase(cfg, env)}/secrets/${s.key}/reveal`
+                secretRef(cfg, env, s.key, s.folderPath ?? '/').url('/reveal')
               )
       )
     );
@@ -243,7 +257,7 @@ export async function secretsListCommand(opts: {
       return;
     }
     for (const s of revealed)
-      console.log(`${s.key}=${displayValue(s)}${annotate(s)}`);
+      console.log(`${nameOf(s)}=${displayValue(s)}${annotate(s)}`);
     return;
   }
 
@@ -252,26 +266,27 @@ export async function secretsListCommand(opts: {
     return;
   }
   for (const s of secrets)
-    console.log(`${s.key}=${displayValue(s)}${annotate(s)}`);
+    console.log(`${nameOf(s)}=${displayValue(s)}${annotate(s)}`);
 }
 
 export async function secretsGetCommand(
   key: string,
-  opts: { env?: string; reveal?: boolean; json?: boolean; previous?: boolean }
+  opts: { env?: string; path?: string; reveal?: boolean; json?: boolean; previous?: boolean }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  const suffix = opts.previous ? '?previous=true' : '';
+  const ref = secretRef(cfg, env, key, opts.path);
+  const params = { previous: opts.previous };
   // Restricted secrets 403 on /reveal for a logged-in session — that's the server's own clear
   // "only service tokens can reveal this" message, so let it propagate as-is rather than
   // wrapping it (see wrap()'s error handling in index.ts).
   const secret = opts.reveal
     ? await api.post<SecretRevealed>(
-        `${envBase(cfg, env)}/secrets/${key}/reveal${suffix}`
+        ref.url('/reveal', params)
       )
     : await api.get<SecretSummary>(
-        `${envBase(cfg, env)}/secrets/${key}${suffix}`
+        ref.url('', params)
       );
 
   if (opts.json) {
@@ -305,14 +320,13 @@ function relativeTime(iso: string): string {
  */
 async function confirmBlastRadius(
   api: ApiClient,
-  base: string,
-  key: string,
+  ref: SecretRef,
   env: string,
   opts: { yes?: boolean }
 ): Promise<boolean> {
   let blastRadius: BlastRadius;
   try {
-    blastRadius = await api.get<BlastRadius>(`${base}/secrets/${key}/blast-radius`);
+    blastRadius = await api.get<BlastRadius>(ref.url('/blast-radius'));
   } catch {
     return true;
   }
@@ -322,11 +336,11 @@ async function confirmBlastRadius(
   const hasCloudSync = blastRadius.cloudSyncTargets.length > 0;
   if (!hasDependents && !hasConsumers && !hasCloudSync) return true;
 
-  console.log(`\n  Blast radius for ${key} (${env}):`);
+  console.log(`\n  Blast radius for ${ref.name} (${env}):`);
   if (hasDependents) {
     console.log(
       `    ${blastRadius.dependents.length} secret${blastRadius.dependents.length === 1 ? '' : 's'} interpolate it:  ` +
-        blastRadius.dependents.map((d) => d.key).join(', ')
+        blastRadius.dependents.map(nameOf).join(', ')
     );
   }
   if (hasConsumers) {
@@ -357,6 +371,7 @@ async function confirmBlastRadius(
 
 export interface SecretsRotateOptions {
   env?: string;
+  path?: string;
   fromFile?: string;
   grace?: string;
   provider?: string;
@@ -403,10 +418,11 @@ export async function secretsRotateCommand(
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
+  const ref = secretRef(cfg, env, key, opts.path);
 
   // Before anything else — including a `--provider` plugin, which can itself mutate the target
   // system's credentials — so a declined confirmation never lets a side effect through first.
-  if (!(await confirmBlastRadius(api, envBase(cfg, env), key, env, opts))) {
+  if (!(await confirmBlastRadius(api, ref, env, opts))) {
     console.log('Aborted.');
     return;
   }
@@ -422,10 +438,11 @@ export async function secretsRotateCommand(
     }
     const plugin = getRotationPlugin(opts.provider);
     const result = await plugin.rotate({
-      key,
+      key: ref.key,
       options: await providerOptions(opts),
       api,
       envBase: envBase(cfg, env),
+      query: query({ path: ref.path }),
     });
     console.log(result.summary);
     previousCredential = result.previousCredential;
@@ -444,17 +461,17 @@ export async function secretsRotateCommand(
   }
 
   const secret = await api.post<SecretSummary>(
-    `${envBase(cfg, env)}/secrets/${key}/rotate`,
+    ref.url('/rotate'),
     {
       value: resolvedValue,
       graceWindow: opts.grace,
     }
   );
   console.log(
-    `Rotated ${secret.key} in ${env} (now v${secret.version}). ` +
+    `Rotated ${ref.name} in ${env} (now v${secret.version}). ` +
       (opts.grace
-        ? `Previous value fetchable via 'vaultic secrets get ${key} --previous' until ${secret.rotationGraceUntil}.`
-        : `Previous value fetchable indefinitely via 'vaultic secrets get ${key} --previous' (no --grace given).`)
+        ? `Previous value fetchable via 'vaultic secrets get ${ref.name} --previous' until ${secret.rotationGraceUntil}.`
+        : `Previous value fetchable indefinitely via 'vaultic secrets get ${ref.name} --previous' (no --grace given).`)
   );
 
   // The grace window governs what Vaultic serves, not whether the old credential still works —
@@ -463,19 +480,20 @@ export async function secretsRotateCommand(
   if (previousCredential === 'cutover') {
     console.log(
       `\nWarning: the ${opts.provider} provider rotates by cutover — the previous credential ` +
-        `stopped working the moment this ran. Consumers that haven't re-read ${key} yet are ` +
+        `stopped working the moment this ran. Consumers that haven't re-read ${ref.name} yet are ` +
         `already failing; the grace window only keeps serving a credential the target rejects.`
     );
   } else if (previousCredential === 'retained') {
     console.log(
       `\nThe previous credential is still valid. Once every consumer has picked up the new ` +
-        `value, invalidate it:\n  vaultic secrets retire ${key} --provider ${opts.provider} -e ${env}`
+        `value, invalidate it:\n  vaultic secrets retire ${ref.name} --provider ${opts.provider} -e ${env}`
     );
   }
 }
 
 export interface SecretsRetireOptions {
   env?: string;
+  path?: string;
   provider: string;
   role?: string;
   adminConnString?: string;
@@ -504,6 +522,7 @@ export async function secretsRetireCommand(
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
 
+  const ref = secretRef(cfg, env, key, opts.path);
   const plugin = getRotationPlugin(opts.provider);
   if (!plugin.retire) {
     throw new Error(
@@ -512,21 +531,23 @@ export async function secretsRetireCommand(
   }
 
   const result = await plugin.retire({
-    key,
+    key: ref.key,
     options: await providerOptions(opts),
     api,
     envBase: envBase(cfg, env),
+    query: query({ path: ref.path }),
     force: opts.force,
   });
   console.log(result.summary);
   console.log(
-    `Retired the previous credential for ${key} in ${env}. ` +
-      `'vaultic secrets get ${key} --previous' now returns 410 Gone.`
+    `Retired the previous credential for ${ref.name} in ${env}. ` +
+      `'vaultic secrets get ${ref.name} --previous' now returns 410 Gone.`
   );
 }
 
 export interface SecretsSetOptions {
   env?: string;
+  path?: string;
   fromFile?: string;
   expiresIn?: string;
   expiresAt?: string;
@@ -548,6 +569,7 @@ export async function secretsSetCommand(
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
+  const ref = secretRef(cfg, env, key, opts.path);
 
   let resolvedValue = value;
   if (opts.fromFile) {
@@ -583,30 +605,31 @@ export async function secretsSetCommand(
       );
     }
     const secret = await api.patch<SecretSummary & Partial<{ warnings: string[] }>>(
-      `${envBase(cfg, env)}/secrets/${key}/metadata`,
+      ref.url('/metadata'),
       metadata
     );
-    console.log(`Updated ${secret.key} in ${env}${describeMetadata(secret)}`);
+    console.log(`Updated ${ref.name} in ${env}${describeMetadata(secret)}`);
     printPolicyWarnings(secret.warnings);
     return;
   }
 
   const secret = await api.post<
     SecretSummary & Partial<{ proposalId: string; status: 'pending'; warnings: string[] }>
-  >(`${envBase(cfg, env)}/secrets`, { key, value: resolvedValue, ...metadata });
+  >(`${envBase(cfg, env)}/secrets${query({ path: ref.path })}`, { key: ref.key, value: resolvedValue, ...metadata });
   // The server folds keys to UPPER_SNAKE_CASE (SecretKeySchema) before storing them, so echo the
   // normalized form when it differs from what was typed rather than silently using it underneath.
   const normalizedNote =
-    secret.key && secret.key !== key ? ` (normalized from "${key}")` : '';
+    secret.key && secret.key !== ref.key ? ` (normalized from "${ref.key}")` : '';
+  const name = nameOf({ key: secret.key, folderPath: ref.path });
   if (secret.status === 'pending') {
     console.log(
-      `"${env}" is locked — proposed change for ${secret.key}${normalizedNote} (proposal ${secret.proposalId}), awaiting approval.`
+      `"${env}" is locked — proposed change for ${name}${normalizedNote} (proposal ${secret.proposalId}), awaiting approval.`
     );
     printPolicyWarnings(secret.warnings);
     return;
   }
   console.log(
-    `Set ${secret.key}${normalizedNote} in ${env} (v${secret.version})${describeMetadata(secret)}`
+    `Set ${name}${normalizedNote} in ${env} (v${secret.version})${describeMetadata(secret)}`
   );
   printPolicyWarnings(secret.warnings);
 }
@@ -641,7 +664,7 @@ export async function secretsValidateCommand(opts: { env?: string; json?: boolea
     for (const entry of report.results) {
       for (const issue of entry.issues) {
         issueCount++;
-        console.log(`${entry.key}  [${issue.severity}] ${issue.code}: ${issue.message}`);
+        console.log(`${nameOf(entry)}  [${issue.severity}] ${issue.code}: ${issue.message}`);
       }
     }
     console.log(
@@ -657,53 +680,55 @@ export async function secretsValidateCommand(opts: { env?: string; json?: boolea
 
 /** `vaultic secrets normalize KEY -e production --fix trim` — applies one safe auto-fix and
  *  writes a new version. Explicit, never automatic (see the design doc's "Auto-fix" section). */
-export async function secretsNormalizeCommand(key: string, opts: { env?: string; fix: string }) {
+export async function secretsNormalizeCommand(key: string, opts: { env?: string; path?: string; fix: string }) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
 
+  const ref = secretRef(cfg, env, key, opts.path);
   const fix = opts.fix as NormalizeSecretRequest['fix'];
   if (!['trim', 'normalize_newlines', 'strip_bom'].includes(fix)) {
     throw new Error(`Invalid --fix "${opts.fix}" — expected trim, normalize_newlines, or strip_bom.`);
   }
 
   const result = await api.post<{ changed: boolean; version: number }>(
-    `${envBase(cfg, env)}/secrets/${key}/normalize`,
+    ref.url('/normalize'),
     { fix }
   );
   console.log(
     result.changed
-      ? `Normalized ${key} in ${env} (now v${result.version}).`
-      : `${key} in ${env} already satisfies "${fix}" — nothing to change.`
+      ? `Normalized ${ref.name} in ${env} (now v${result.version}).`
+      : `${ref.name} in ${env} already satisfies "${fix}" — nothing to change.`
   );
 }
 
 export async function secretsDeleteCommand(
   key: string,
-  opts: { env?: string; yes?: boolean }
+  opts: { env?: string; path?: string; yes?: boolean }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  if (!(await confirmBlastRadius(api, envBase(cfg, env), key, env, opts))) {
+  const ref = secretRef(cfg, env, key, opts.path);
+  if (!(await confirmBlastRadius(api, ref, env, opts))) {
     console.log('Aborted.');
     return;
   }
   const result = await api.delete<
     { proposalId?: string; status?: 'pending' } | undefined
-  >(`${envBase(cfg, env)}/secrets/${key}`);
+  >(ref.url());
   if (result?.status === 'pending') {
     console.log(
-      `"${env}" is locked — proposed deletion of ${key} (proposal ${result.proposalId}), awaiting approval.`
+      `"${env}" is locked — proposed deletion of ${ref.name} (proposal ${result.proposalId}), awaiting approval.`
     );
     return;
   }
-  console.log(`Deleted ${key} from ${env}`);
+  console.log(`Deleted ${ref.name} from ${env}`);
 }
 
 export async function secretsHistoryCommand(
   key: string,
-  opts: { env?: string; reveal?: boolean }
+  opts: { env?: string; path?: string; reveal?: boolean }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
@@ -716,7 +741,7 @@ export async function secretsHistoryCommand(
       value?: string;
     }>
   >(
-    `${envBase(cfg, env)}/secrets/${key}/history${opts.reveal ? '?reveal=true' : ''}`
+    secretRef(cfg, env, key, opts.path).url('/history', { reveal: opts.reveal })
   );
   for (const v of versions) {
     console.log(
@@ -727,38 +752,45 @@ export async function secretsHistoryCommand(
 
 export async function secretsRollbackCommand(
   key: string,
-  opts: { env?: string; version: string }
+  opts: { env?: string; path?: string; version: string }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
+  const ref = secretRef(cfg, env, key, opts.path);
   const secret = await api.post<SecretSummary>(
-    `${envBase(cfg, env)}/secrets/${key}/rollback`,
+    ref.url('/rollback'),
     {
       version: Number(opts.version),
     }
   );
   console.log(
-    `Rolled back ${secret.key} to v${opts.version} (now v${secret.version})`
+    `Rolled back ${ref.name} to v${opts.version} (now v${secret.version})`
   );
 }
 
+/** `rename OLD NEW`, `rename KEY --new-path /db` (a move), or both at once. */
 export async function secretsRenameCommand(
   oldKey: string,
-  newKey: string,
-  opts: { env?: string }
+  newKey: string | undefined,
+  opts: { env?: string; path?: string; newPath?: string }
 ) {
+  if (newKey === undefined && opts.newPath === undefined)
+    throw new Error('Give a new key, --new-path <folder>, or both.');
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  await api.post(`${envBase(cfg, env)}/secrets/${oldKey}/rename`, { newKey });
-  console.log(`Renamed ${oldKey} -> ${newKey} in ${env}`);
+  const ref = secretRef(cfg, env, oldKey, opts.path);
+  const newPath = opts.newPath === undefined ? undefined : parseFolder(opts.newPath);
+  const result = await api.post<{ key?: string } | undefined>(ref.url('/rename'), { newKey, newPath });
+  const to = nameOf({ key: result?.key ?? newKey ?? ref.key, folderPath: newPath ?? ref.path });
+  console.log(`Renamed ${ref.name} -> ${to} in ${env}`);
 }
 
 export async function secretsOverrideSetCommand(
   key: string,
   value: string | undefined,
-  opts: { env?: string; fromFile?: string }
+  opts: { env?: string; path?: string; fromFile?: string }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
@@ -777,27 +809,32 @@ export async function secretsOverrideSetCommand(
     );
   }
 
-  await api.put(`${envBase(cfg, env)}/secrets/${key}/override`, {
+  const ref = secretRef(cfg, env, key, opts.path);
+  await api.put(ref.url('/override'), {
     value: resolvedValue,
   });
   console.log(
-    `Set personal override for ${key} in ${env} (visible only to you)`
+    `Set personal override for ${ref.name} in ${env} (visible only to you)`
   );
 }
 
 export async function secretsOverrideClearCommand(
   key: string,
-  opts: { env?: string }
+  opts: { env?: string; path?: string }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
-  await api.delete(`${envBase(cfg, env)}/secrets/${key}/override`);
-  console.log(`Cleared personal override for ${key} in ${env}`);
+  const ref = secretRef(cfg, env, key, opts.path);
+  await api.delete(ref.url('/override'));
+  console.log(`Cleared personal override for ${ref.name} in ${env}`);
 }
 
 export interface SecretsSubstituteOptions extends OfflineOptions {
   env?: string;
+  path?: string;
+  recursive?: boolean;
+  flatten?: boolean;
   output?: string;
 }
 
@@ -819,7 +856,7 @@ export async function secretsSubstituteCommand(
   const source = templatePath
     ? readFileSync(templatePath, 'utf8')
     : await readStdin();
-  const { values: secrets } = await new EnvironmentSource(api, cfg, env, "substitute", opts).load();
+  const { values: secrets } = await new EnvironmentSource(api, cfg, env, "substitute", opts, folderSelection(cfg, opts)).load();
   const rendered = renderTemplate(source, secrets);
 
   if (opts.output) {
@@ -882,7 +919,7 @@ export async function secretsSearchByValueCommand(
     console.log('No secrets in this workspace currently have that value.');
   } else {
     for (const m of result.matches) {
-      console.log(`${m.projectSlug}/${m.environmentSlug}  ${m.key}`);
+      console.log(`${m.projectSlug}/${m.environmentSlug}  ${nameOf(m)}`);
     }
   }
   if (result.incomplete) {
@@ -898,13 +935,14 @@ export async function secretsSearchByValueCommand(
  *  actor (user, service token, federated workload) that has read or revealed it. */
 export async function secretsConsumersCommand(
   key: string,
-  opts: { env?: string; json?: boolean }
+  opts: { env?: string; path?: string; json?: boolean }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
+  const ref = secretRef(cfg, env, key, opts.path);
   const result = await api.get<SecretConsumersResponse>(
-    `${envBase(cfg, env)}/secrets/${key}/consumers`
+    ref.url('/consumers')
   );
 
   if (opts.json) {
@@ -912,7 +950,7 @@ export async function secretsConsumersCommand(
     return;
   }
   if (result.consumers.length === 0) {
-    console.log(`Nobody has read ${key} through Vaultic yet.`);
+    console.log(`Nobody has read ${ref.name} through Vaultic yet.`);
     return;
   }
   for (const c of result.consumers) {
@@ -928,13 +966,14 @@ export async function secretsConsumersCommand(
  *  whose value transitively resolves back to this one. Indentation reflects depth. */
 export async function secretsDependentsCommand(
   key: string,
-  opts: { env?: string; json?: boolean }
+  opts: { env?: string; path?: string; json?: boolean }
 ) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
+  const ref = secretRef(cfg, env, key, opts.path);
   const result = await api.get<SecretDependentsResponse>(
-    `${envBase(cfg, env)}/secrets/${key}/dependents`
+    ref.url('/dependents')
   );
 
   if (opts.json) {
@@ -942,12 +981,12 @@ export async function secretsDependentsCommand(
     return;
   }
   if (result.dependents.length === 0) {
-    console.log(`No secret currently depends on ${key}, directly or transitively.`);
+    console.log(`No secret currently depends on ${ref.name}, directly or transitively.`);
     return;
   }
   for (const d of result.dependents) {
     console.log(
-      `${'  '.repeat(d.depth - 1)}${d.projectSlug}/${d.environmentSlug}  ${d.key}  (${d.referenceText})`
+      `${'  '.repeat(d.depth - 1)}${d.projectSlug}/${d.environmentSlug}  ${nameOf(d)}  (${d.referenceText})`
     );
   }
   if (result.incomplete) {
@@ -996,7 +1035,7 @@ export async function secretsUnusedCommand(opts: SecretsUnusedOptions) {
 
   for (const s of result.secrets) {
     console.log(
-      `${s.projectSlug}/${s.environmentSlug}  ${s.key}  ` +
+      `${s.projectSlug}/${s.environmentSlug}  ${nameOf(s)}  ` +
         `${s.lastReadAt ? `last read ${s.lastReadAt}` : 'never read'}${s.bulkOnly ? '  (bulk only)' : ''}`
     );
   }
@@ -1024,6 +1063,7 @@ export async function secretsUnusedCommand(opts: SecretsUnusedOptions) {
         projectSlug: s.projectSlug,
         environmentSlug: s.environmentSlug,
         key: s.key,
+        folderPath: s.folderPath,
       })),
     }
   );

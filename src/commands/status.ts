@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { SecretSummary } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig, resolveEnvironment } from "../lib/project-config.js";
-import { envBase } from "../lib/context.js";
+import { envBase, folderSelection, nameOf, query } from "../lib/context.js";
 import { parseDotenv } from "../lib/formats.js";
 import { secretLifecycleStatus } from "../lib/secret-lifecycle.js";
 
@@ -13,16 +13,16 @@ function lifecycleWarnings(secrets: SecretSummary[]): string[] {
   const lines: string[] = [];
   for (const s of secrets) {
     const { expiry, rotationDue } = secretLifecycleStatus(s);
-    if (expiry === "expired") lines.push(`  [expired]        ${s.key} — expired ${s.expiresAt}`);
-    else if (expiry === "expiring") lines.push(`  [expiring soon]  ${s.key} — expires ${s.expiresAt}`);
+    if (expiry === "expired") lines.push(`  [expired]        ${nameOf(s)} — expired ${s.expiresAt}`);
+    else if (expiry === "expiring") lines.push(`  [expiring soon]  ${nameOf(s)} — expires ${s.expiresAt}`);
     if (rotationDue) {
-      lines.push(`  [rotation due]   ${s.key} — overdue for rotation (every ${s.rotationReminderIntervalDays}d)`);
+      lines.push(`  [rotation due]   ${nameOf(s)} — overdue for rotation (every ${s.rotationReminderIntervalDays}d)`);
     }
   }
   return lines;
 }
 
-export async function statusCommand(opts: { env?: string }) {
+export async function statusCommand(opts: { env?: string; folder?: string; recursive?: boolean; flatten?: boolean }) {
   const cfg = requireProjectConfig();
   const env = resolveEnvironment(opts.env);
   const outPath = cfg.export?.path ?? ".env";
@@ -30,8 +30,11 @@ export async function statusCommand(opts: { env?: string }) {
   console.log(`On environment "${env}" (${cfg.workspace}/${cfg.project})`);
 
   const api = new ApiClient();
-  const server = await api.exportEnvironment(envBase(cfg, env), "status");
-  const secrets = await api.get<SecretSummary[]>(`${envBase(cfg, env)}/secrets`);
+  const folder = folderSelection(cfg, { ...opts, path: opts.folder });
+  const server = await api.exportEnvironment(envBase(cfg, env), "status", folder);
+  const secrets = await api.get<SecretSummary[]>(
+    `${envBase(cfg, env)}/secrets${query({ path: folder.path, recursive: folder.recursive })}`
+  );
   const warnings = lifecycleWarnings(secrets);
 
   function printWarnings() {

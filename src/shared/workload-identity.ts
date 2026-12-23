@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TokenAccessSchema } from './token-access.js';
+import { SecretFolderPathSchema } from './secret-folders.js';
 
 // ---------- Workload Identity Federation (OIDC machine auth) ----------
 //
@@ -258,9 +259,14 @@ export const CreateWorkloadTrustRuleRequestSchema = z.object({
   claims: WorkloadClaimPredicatesSchema,
   projectSlug: z.string().optional(),
   environmentSlug: z.string().optional(),
+  /** limits minted tokens to this folder and below; requires `environmentSlug` */
+  folderPath: SecretFolderPathSchema.optional(),
   access: TokenAccessSchema.default('read'),
   secretsAccess: z.boolean().default(true),
   certificatesAccess: z.boolean().default(false),
+  /** Mint config-capable tokens (projects, base environments, workload identity management) —
+   *  see docs/features/config-access-scope.md. Workspace-wide only; only a human admin can set it. */
+  configAccess: z.boolean().default(false),
   ttlSeconds: z
     .number()
     .int()
@@ -274,8 +280,12 @@ export type CreateWorkloadTrustRuleRequest = z.infer<
 
 /** A rule granting neither scope would mint a token that can authenticate but reach nothing —
  *  never what anyone means, same posture as the "no empty claims" rule above. */
-export function hasNoGrantedAccess(rule: { secretsAccess: boolean; certificatesAccess: boolean }): boolean {
-  return !rule.secretsAccess && !rule.certificatesAccess;
+export function hasNoGrantedAccess(rule: {
+  secretsAccess: boolean;
+  certificatesAccess: boolean;
+  configAccess?: boolean;
+}): boolean {
+  return !rule.secretsAccess && !rule.certificatesAccess && !rule.configAccess;
 }
 
 export const WorkloadTrustRuleSchema = z.object({
@@ -285,9 +295,12 @@ export const WorkloadTrustRuleSchema = z.object({
   claims: z.array(WorkloadClaimPredicateSchema),
   projectId: z.string().nullable(),
   environmentId: z.string().nullable(),
+  folderPath: z.string().nullable().default(null),
   access: TokenAccessSchema,
   secretsAccess: z.boolean(),
   certificatesAccess: z.boolean(),
+  /** Optional so clients tolerate older servers that don't send it. */
+  configAccess: z.boolean().optional(),
   ttlSeconds: z.number().int(),
   lastUsedAt: z.string().nullable(),
   createdAt: z.string(),
@@ -324,6 +337,7 @@ export const WorkloadExchangeResponseSchema = z.object({
     access: TokenAccessSchema,
     projectSlug: z.string().nullable(),
     environmentSlug: z.string().nullable(),
+    folderPath: z.string().nullable().optional(),
   }),
   /** The subject-identifying claims from the verified token, echoed back so `vaultic
    *  workload-identity test` can show *why* a rule matched. */

@@ -2,6 +2,7 @@ import { existsSync, lstatSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { parseDurationMs } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
+import { folderSelection } from "../lib/context.js";
 import { EnvironmentPoller, parsePollInterval } from "../lib/environment-poller.js";
 import { EnvironmentSource } from "../lib/environment-source.js";
 import { openMounts } from "../lib/mount/session.js";
@@ -19,6 +20,9 @@ export interface MountCommandOptions {
   replace?: boolean;
   status?: boolean;
   unmount?: boolean;
+  path?: string;
+  recursive?: boolean;
+  flatten?: boolean;
 }
 
 const UNMOUNT_TIMEOUT_MS = 5000;
@@ -38,7 +42,7 @@ export async function mountCommand(paths: string[], opts: MountCommandOptions): 
   if (ttlMs !== null && (ttlMs < 1 || ttlMs > MAX_TTL_MS)) throw new Error("--ttl must be between 1s and 24d.");
   const pollIntervalMs = parsePollInterval(opts.pollInterval);
   // No offline copy here: only run, export and substitute use one.
-  const source = new EnvironmentSource(new ApiClient(), cfg, env, "mount", { offline: "never", cacheWrite: false });
+  const source = new EnvironmentSource(new ApiClient(), cfg, env, "mount", { offline: "never", cacheWrite: false }, folderSelection(cfg, opts));
   const poller = new EnvironmentPoller(source);
   await poller.fetch();
 

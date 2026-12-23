@@ -21,6 +21,9 @@ export interface CacheScope {
   workspace: string;
   project: string;
   environment: string;
+  /** The folder part of the export request ("path=%2Fdb&recursive=true"); absent for the root
+   *  folder alone, so copies saved before folders existed keep their id. */
+  folder?: string;
 }
 
 export interface CacheHeader extends CacheScope {
@@ -55,6 +58,7 @@ const filePath = (id: string) => path.join(CACHE_DIR, id + EXTENSION);
 /** `identity` stands for the credential (a hash of it), so no other login can match the file. */
 export function cacheId(scope: CacheScope, identity: string): string {
   const tuple = [scope.profile, scope.serverUrl, scope.workspace, scope.project, scope.environment, identity];
+  if (scope.folder) tuple.push(scope.folder);
   return createHash("sha256").update(JSON.stringify(tuple)).digest("hex");
 }
 
@@ -63,6 +67,7 @@ function associatedData(id: string, h: CacheHeader): Buffer {
     JSON.stringify([
       id, h.v, h.profile, h.serverUrl, h.workspace, h.project, h.environment,
       h.createdAt, h.maxAgeSeconds, h.lastSeenAt, h.keyCount, h.plaintextDenied,
+      ...(h.folder ? [h.folder] : []),
     ])
   );
 }
@@ -125,6 +130,7 @@ export function saveEntry(
       workspace: scope.workspace,
       project: scope.project,
       environment: scope.environment,
+      ...(scope.folder ? { folder: scope.folder } : {}),
       createdAt: now,
       lastSeenAt: now,
       keyCount: Object.keys(values).length,

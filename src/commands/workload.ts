@@ -7,7 +7,7 @@ import type {
 import { WORKLOAD_PROVIDER_PRESETS, WorkloadProviderKindSchema } from "../shared/index.js";
 import { readFileSync } from "node:fs";
 import { ApiClient } from "../lib/api.js";
-import { workspaceBase } from "../lib/context.js";
+import { parseFolder, workspaceBase } from "../lib/context.js";
 import { requireProjectConfig } from "../lib/project-config.js";
 import { loadCredentials, saveCredentials, DEFAULT_SERVER_URL } from "../lib/credentials.js";
 import { detectOidcSource, NO_OIDC_SOURCE_MESSAGE } from "../lib/workload-oidc.js";
@@ -207,8 +207,9 @@ export async function workloadRulesListCommand(provider: string, opts: { json?: 
 export async function workloadRulesAddCommand(
   provider: string,
   name: string,
-  opts: { claim?: string[]; env?: string; readOnly?: boolean; ttl?: string; project?: string }
+  opts: { claim?: string[]; env?: string; path?: string; readOnly?: boolean; ttl?: string; project?: string }
 ) {
+  if (opts.path !== undefined && !opts.env) throw new Error('--path needs --env: folders belong to an environment.');
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const id = await resolveProviderId(api, cfg.workspace, provider);
@@ -226,6 +227,7 @@ export async function workloadRulesAddCommand(
     claims,
     projectSlug: opts.project ?? cfg.project,
     environmentSlug: opts.env,
+    folderPath: opts.path === undefined ? undefined : parseFolder(opts.path),
     access: opts.readOnly ? "read" : "write",
     ttlSeconds: opts.ttl ? parseTtlSeconds(opts.ttl) : undefined,
   });
@@ -248,8 +250,8 @@ export async function workloadRulesRemoveCommand(provider: string, ruleName: str
 
 // ---------- helpers ----------
 
-function scopeSuffix(rule: { projectSlug: string | null; environmentSlug: string | null }): string {
-  if (rule.environmentSlug) return `, ${rule.projectSlug}/${rule.environmentSlug}`;
+function scopeSuffix(rule: { projectSlug: string | null; environmentSlug: string | null; folderPath?: string | null }): string {
+  if (rule.environmentSlug) return `, ${rule.projectSlug}/${rule.environmentSlug}${rule.folderPath ?? ""}`;
   if (rule.projectSlug) return `, project ${rule.projectSlug}`;
   return ", whole workspace";
 }
