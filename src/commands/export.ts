@@ -24,7 +24,8 @@ export interface ExportOptions extends OfflineOptions {
   folder?: string;
   recursive?: boolean;
   flatten?: boolean;
-  noHeader?: boolean;
+  /** false with `--no-header` */
+  header?: boolean;
   check?: boolean;
   /** appsettings format only: namespace every exported secret under one top-level key */
   section?: string;
@@ -76,7 +77,7 @@ export async function exportCommand(opts: ExportOptions) {
     return;
   }
 
-  const content = renderFile(values, format, !opts.noHeader);
+  const content = renderFile(values, format, opts.header !== false);
 
   // If the caller explicitly asked for a format but didn't give a path, print to
   // stdout so `vaultic export --format json > secrets.json` works as documented.
@@ -130,7 +131,7 @@ async function exportAppsettings({ opts, exportCfg, env, values, keys }: Appsett
     return;
   }
 
-  const content = renderFile(values, "appsettings", !opts.noHeader, { delimiter, section });
+  const content = renderFile(values, "appsettings", opts.header !== false, { delimiter, section });
 
   // Unlike the generic export path, appsettings always has a sensible default file to write to
   // (appsettings.{Environment}.json, computed above) — there's no bare ".env"-style fallback

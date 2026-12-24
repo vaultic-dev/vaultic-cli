@@ -229,7 +229,13 @@ const pkg = createRequire(import.meta.url)('../package.json') as {
 };
 
 const program = new Command();
-program.name('vaultic').description('Vaultic CLI').version(pkg.version);
+program
+  .name('vaultic')
+  .description('Vaultic CLI')
+  .version(pkg.version)
+  // Without this, `--version` anywhere on the line prints the CLI's version, so
+  // `secrets rollback KEY --version 1` never ran.
+  .enablePositionalOptions();
 
 program
   .command('init')
