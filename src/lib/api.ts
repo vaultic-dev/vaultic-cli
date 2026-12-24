@@ -109,7 +109,7 @@ export class ApiClient {
     const detail = cause?.message ?? (err instanceof Error ? err.message : String(err));
     return new ServerUnreachableError(
       `Could not reach the Vaultic server at ${this.serverUrl} (${detail}). ` +
-        `Check your internet connection, or if you're self-hosting, that VAULTIC_API_URL points to a running server.`
+        `Check your internet connection and, if you set VAULTIC_API_URL, that it is correct.`
     );
   }
 

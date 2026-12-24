@@ -5,8 +5,8 @@ with environment inheritance, rotation, and audit logging. This package installs
 binary; it talks to a Vaultic server over the REST API and never handles crypto itself beyond
 decrypting values already fetched over the wire.
 
-This repo holds the CLI only. The server, web app, and the rest of Vaultic live in the main
-[vaultic-dev/open-vaultic](https://github.com/vaultic-dev/open-vaultic) repo.
+This repo holds the CLI only. The server, web app, and the rest of Vaultic live in a separate
+repo.
 
 ## Install
 
@@ -15,10 +15,7 @@ npm install -g @vaultic-dev/cli
 vaultic --help
 ```
 
-Requires Node.js >= 20. You'll also need a Vaultic server to talk to — either
-[vaultic.dev](https://vaultic.dev)'s hosted service, or your own self-hosted instance (see the
-[main repo README](https://github.com/vaultic-dev/open-vaultic#readme) for self-hosting
-instructions).
+Requires Node.js >= 20 and a [vaultic.dev](https://vaultic.dev) account.
 
 ## Quick start
 
@@ -89,8 +86,7 @@ of push to `main`) a publish-to-npm step via OIDC trusted publishing.
 ## Links
 
 - [Vaultic homepage](https://vaultic.dev)
-- [Full documentation, deployment guide, and security model](https://github.com/vaultic-dev/open-vaultic#readme)
-- [Changelog](https://github.com/vaultic-dev/open-vaultic/blob/main/CHANGELOG.md)
+- [Documentation](https://vaultic.dev/docs/)
 - [Issues](https://github.com/vaultic-dev/vaultic-cli/issues)
 
 ## License

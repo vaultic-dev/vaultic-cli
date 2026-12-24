@@ -9,11 +9,16 @@ import { z } from 'zod';
 //
 // Values mirror the Prisma `Plan` enum. FREE is the default for every new workspace and the
 // state a workspace returns to when a subscription lapses; TEAM is driven by the Stripe
-// subscription lifecycle (routes/stripe-webhook.ts). See docs/subscriptions-plan.md — a third
-// ENTERPRISE tier is explicitly out of scope for now.
+// subscription lifecycle (routes/stripe-webhook.ts). See docs/subscriptions-plan.md for TEAM.
+// ENTERPRISE is set by hand by a platform admin (routes/admin.ts); Stripe never changes it.
 
-export const PlanIdSchema = z.enum(['FREE', 'TEAM']);
+export const PlanIdSchema = z.enum(['FREE', 'TEAM', 'ENTERPRISE']);
 export type PlanId = z.infer<typeof PlanIdSchema>;
+
+export const PLAN_NAMES: Record<PlanId, string> = { FREE: 'Free', TEAM: 'Team', ENTERPRISE: 'Enterprise' };
+
+/** Position in the upgrade order, for telling an upgrade from a downgrade. */
+export const PLAN_RANK: Record<PlanId, number> = { FREE: 0, TEAM: 1, ENTERPRISE: 2 };
 
 export interface PlanEntitlements {
   /** FREE-workspace cap per owning user. `null` = unlimited. Only FREE workspaces count toward
@@ -156,6 +161,35 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     auditRetentionDays: 90,
     environmentHistoryDays: null,
     maxAuditStreams: 5,
+    features: {
+      secretRotation: true,
+      changeRequests: true,
+      webhooks: true,
+      trustedIps: true,
+      shareLinks: true,
+      certificates: true,
+      sso: true,
+      workloadIdentity: true,
+      accessReviews: true,
+      policies: true,
+      dynamicSecrets: true,
+      agentProxy: true,
+      accessRequests: true,
+      environmentRestore: true,
+      customRoles: true,
+      auditStreaming: true,
+      offlineCachePolicy: true,
+      folderPermissions: true,
+    },
+  },
+  ENTERPRISE: {
+    maxOwnedWorkspaces: null,
+    maxProjectsPerWorkspace: null,
+    maxMembersPerWorkspace: null,
+    maxEnvironmentsPerProject: null,
+    auditRetentionDays: 365,
+    environmentHistoryDays: null,
+    maxAuditStreams: null,
     features: {
       secretRotation: true,
       changeRequests: true,

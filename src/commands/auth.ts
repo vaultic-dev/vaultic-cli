@@ -21,8 +21,8 @@ export async function loginCommand(opts: {
   profile?: string;
   otp?: string;
 }) {
-  // Bound to the hosted Vaultic instance by default — no prompt, no config needed. Self-hosters
-  // can still point elsewhere via VAULTIC_API_URL or --server; neither is prompted for.
+  // Bound to the hosted Vaultic instance by default — no prompt, no config needed. VAULTIC_API_URL
+  // or --server can point elsewhere (e.g. local dev); neither is prompted for.
   const serverUrl = opts.server ?? process.env.VAULTIC_API_URL ?? DEFAULT_SERVER_URL;
   const profileSuffix = opts.profile ? ` (profile: ${opts.profile})` : "";
 
