@@ -30,9 +30,8 @@ const DEFAULT_PROFILE = "default";
 
 /**
  * The CLI is bound to this Vaultic instance by default — no server-URL prompt, no config
- * needed to get started. Self-hosters running their own instance can still point the CLI
- * elsewhere via `VAULTIC_API_URL` or `vaultic login --server <url>`; neither is surfaced in the
- * normal login flow (mirrors the web login's collapsed "using a different server?" toggle).
+ * needed to get started. `VAULTIC_API_URL` or `vaultic login --server <url>` can point it
+ * elsewhere (e.g. local dev); neither is surfaced in the normal login flow.
  *
  * `/api` because the production deployment proxies the API on the same domain as the web UI,
  * path-prefixed (the reverse proxy strips `/api` before forwarding — the server itself has no

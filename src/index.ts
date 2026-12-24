@@ -222,7 +222,6 @@ import {
 } from './commands/certificates.js';
 import { ApiError } from './lib/api.js';
 import { checkForUpdates } from './lib/update-check.js';
-import { hideSaasOnlyCommandsFromHelp, guardSaasOnlyCommand } from './lib/server-edition.js';
 
 const pkg = createRequire(import.meta.url)('../package.json') as {
   version: string;
@@ -1865,12 +1864,6 @@ gitIntegration
   .command('remove')
   .description('Remove the Git integration')
   .action(wrap(gitIntegrationRemoveCommand));
-
-// Best-effort: hides commands this server has no route for at all, based on the last cached
-// `GET /version` result (may be stale or absent — see lib/server-edition.ts). The actual
-// enforcement is the preAction hook below, which always checks fresh.
-hideSaasOnlyCommandsFromHelp(program, secrets, env);
-program.hook('preAction', (_thisCommand, actionCommand) => guardSaasOnlyCommand(actionCommand));
 
 function wrap<A extends unknown[]>(fn: (...args: A) => Promise<void> | void) {
   return async (...args: A) => {
