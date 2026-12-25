@@ -60,6 +60,8 @@ otherwise it defaults to `http://localhost:4000`.
 | Access grants | `access grant/list/revoke` (`access grant --expires 8h` for a temporary grant, `--env <env> --path <folder>` for one folder, `--custom-role <role>` for a custom role) |
 | Time-bound access requests | `access request/requests/approve/deny/cancel/end/extend/review`, `access policy list/set/delete` |
 | Service tokens | `tokens create/list/revoke` |
+| KMS keys | `kms list/create/show/update/rotate/enable/disable/delete/usage`, `kms encrypt/decrypt/rewrap/data-key/sign/verify` |
+| Your own encryption key | `workspace encryption status/setup/verify/enable/check/rotate/log/disable` |
 | Sharing | `share <key>` — one-time/limited-view unauthenticated link |
 | Webhooks | `webhooks create/list/delete/deliveries` |
 | Audit streaming | `audit-streams list/add/test/replay/pause/resume/deliveries/remove` (Splunk HEC, Datadog, S3, syslog/TLS, Sentinel, Sumo Logic, HTTPS) |

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TokenAccessSchema } from './token-access.js';
+import { KmsScopesSchema } from './kms.js';
 import { SecretFolderPathSchema } from './secret-folders.js';
 
 // ---------- Workload Identity Federation (OIDC machine auth) ----------
@@ -267,6 +268,8 @@ export const CreateWorkloadTrustRuleRequestSchema = z.object({
   /** Mint config-capable tokens (projects, base environments, workload identity management) —
    *  see docs/features/config-access-scope.md. Workspace-wide only; only a human admin can set it. */
   configAccess: z.boolean().default(false),
+  /** KMS keys and operations minted tokens may use (docs/feature/21-kms.md) */
+  kmsScopes: KmsScopesSchema.default([]),
   ttlSeconds: z
     .number()
     .int()
@@ -284,8 +287,9 @@ export function hasNoGrantedAccess(rule: {
   secretsAccess: boolean;
   certificatesAccess: boolean;
   configAccess?: boolean;
+  kmsScopes?: string[];
 }): boolean {
-  return !rule.secretsAccess && !rule.certificatesAccess && !rule.configAccess;
+  return !rule.secretsAccess && !rule.certificatesAccess && !rule.configAccess && !rule.kmsScopes?.length;
 }
 
 export const WorkloadTrustRuleSchema = z.object({
@@ -301,6 +305,7 @@ export const WorkloadTrustRuleSchema = z.object({
   certificatesAccess: z.boolean(),
   /** Optional so clients tolerate older servers that don't send it. */
   configAccess: z.boolean().optional(),
+  kmsScopes: z.array(z.string()).optional(),
   ttlSeconds: z.number().int(),
   lastUsedAt: z.string().nullable(),
   createdAt: z.string(),

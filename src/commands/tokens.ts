@@ -1,17 +1,37 @@
 import type { ServiceToken, ServiceTokenCreated } from "../shared/index.js";
-import { parseDurationMs } from "../shared/index.js";
+import { KmsScopeSchema, parseDurationMs } from "../shared/index.js";
 import { ApiClient } from "../lib/api.js";
 import { requireProjectConfig } from "../lib/project-config.js";
 import { parseFolder, workspaceBase } from "../lib/context.js";
 
-export async function tokensCreateCommand(name: string, opts: { env?: string; path?: string; readOnly?: boolean; expires?: string }) {
+export interface CreateTokenOptions {
+  env?: string;
+  path?: string;
+  readOnly?: boolean;
+  expires?: string;
+  kms?: string[];
+  secrets?: boolean;
+}
+
+export async function tokensCreateCommand(name: string, opts: CreateTokenOptions) {
+  const kmsScopes = opts.kms ?? [];
+  for (const scope of kmsScopes) {
+    const parsed = KmsScopeSchema.safeParse(scope);
+    if (!parsed.success) throw new Error(`--kms ${scope}: ${parsed.error.issues[0]!.message}`);
+  }
+  const secretsAccess = kmsScopes.length === 0 || !!opts.secrets;
+  if (!secretsAccess && (opts.env || opts.path !== undefined || opts.readOnly)) {
+    throw new Error("--env, --path and --read-only are about secrets. A token with --kms has no access to secrets unless you add --secrets.");
+  }
   if (opts.path !== undefined && !opts.env) throw new Error("--path needs --env: folders belong to an environment.");
   const cfg = requireProjectConfig();
   const api = new ApiClient();
   const expiresInDays = opts.expires ? parseExpiresDays(opts.expires) : undefined;
   const token = await api.post<ServiceTokenCreated>(`${workspaceBase(cfg.workspace)}/tokens`, {
     name,
-    projectSlug: cfg.project,
+    secretsAccess,
+    ...(kmsScopes.length > 0 ? { kmsScopes } : {}),
+    projectSlug: secretsAccess ? cfg.project : undefined,
     environmentSlug: opts.env,
     folderPath: opts.path === undefined ? undefined : parseFolder(opts.path),
     access: opts.readOnly ? "read" : "write",
@@ -28,7 +48,7 @@ export async function tokensListCommand() {
   const tokens = await api.get<ServiceToken[]>(`${workspaceBase(cfg.workspace)}/tokens`);
   for (const t of tokens) {
     const status = t.revokedAt ? "revoked" : t.expiresAt && new Date(t.expiresAt) < new Date() ? "expired" : "active";
-    console.log(`${t.id}  ${t.name}  ${t.access}${t.folderPath ? ` ${t.folderPath}` : ""}  ${status}`);
+    console.log(`${t.id}  ${t.name}  ${t.access}${t.folderPath ? ` ${t.folderPath}` : ""}${t.kmsScopes?.length ? ` kms(${t.kmsScopes.join(",")})` : ""}  ${status}`);
   }
 }
 

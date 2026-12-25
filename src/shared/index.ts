@@ -11,6 +11,9 @@ export * from './cloud-sync.js';
 export * from './token-access.js';
 import { TokenAccessSchema } from './token-access.js';
 export * from './workload-identity.js';
+export * from './workspace-encryption.js';
+export * from './kms.js';
+import { KmsScopesSchema } from './kms.js';
 export * from './agents.js';
 export * from './policy.js';
 export * from './dynamic-secrets.js';
@@ -644,6 +647,8 @@ export const ServiceTokenSchema = z.object({
   access: TokenAccessSchema,
   secretsAccess: z.boolean(),
   certificatesAccess: z.boolean(),
+  /** KMS keys and operations it may use, as "key:operation" */
+  kmsScopes: z.array(z.string()).optional(),
   expiresAt: z.string().nullable(),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
@@ -1209,9 +1214,10 @@ export const CreateServiceTokenRequestSchema = z
     expiresInDays: z.number().int().positive().optional(),
     secretsAccess: z.boolean().default(true),
     certificatesAccess: z.boolean().default(false),
+    kmsScopes: KmsScopesSchema.default([]),
   })
-  .refine((v) => v.secretsAccess || v.certificatesAccess, {
-    message: 'Enable at least one of Secrets Management or Certificate Manager',
+  .refine((v) => v.secretsAccess || v.certificatesAccess || v.kmsScopes.length > 0, {
+    message: 'Enable at least one of Secrets Management, Certificate Manager or KMS',
     path: ['secretsAccess'],
   });
 export type CreateServiceTokenRequest = z.infer<

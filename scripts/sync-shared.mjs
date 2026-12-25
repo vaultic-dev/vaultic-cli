@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverShared = path.resolve(root, process.env.VAULTIC_SERVER_REPO ?? "../Vaultic", "packages/shared/src");
-const MANAGED = ["agent-proxy.ts", "agent-approvals.ts", "agents.ts", "entitlements.ts", "access-requests.ts", "environment-snapshots.ts", "permissions.ts", "audit-streams.ts", "rotation-configs.ts", "secret-folders.ts", "cloud-sync.ts", "policy.ts", "workload-identity.ts"];
+const MANAGED = ["agent-proxy.ts", "agent-approvals.ts", "agents.ts", "entitlements.ts", "access-requests.ts", "environment-snapshots.ts", "permissions.ts", "audit-streams.ts", "rotation-configs.ts", "secret-folders.ts", "cloud-sync.ts", "policy.ts", "workload-identity.ts", "workspace-encryption.ts", "kms.ts"];
 const check = process.argv.includes("--check");
 
 if (!existsSync(serverShared)) {
