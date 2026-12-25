@@ -37,6 +37,8 @@ export const PERMISSIONS = [
   'agents.manage',
   'webhooks.manage',
   'policies.manage',
+  'kms.use',
+  'kms.manage',
   'audit.read',
   'sso.manage',
   'billing.manage',
@@ -113,6 +115,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'agents.manage', label: 'Manage agents', description: 'AI agents, sessions, approvals and proxied services.' },
       { id: 'webhooks.manage', label: 'Manage webhooks', description: 'Create, edit and delete webhooks.' },
       { id: 'policies.manage', label: 'Manage policies', description: 'Policy-as-code guardrails.' },
+      { id: 'kms.use', label: 'Use KMS keys', description: 'Encrypt, decrypt, sign and verify with every KMS key of the workspace.' },
+      { id: 'kms.manage', label: 'Manage KMS keys', description: 'Create, rotate, disable and delete KMS keys, and give tokens access to them.' },
       { id: 'audit.read', label: 'Read audit log', description: 'Read and export the audit log for what you can see.' },
       { id: 'sso.manage', label: 'Manage SSO', description: 'Configure SAML single sign-on.' },
       { id: 'billing.manage', label: 'Manage billing', description: 'Change the plan and payment details.' },
@@ -154,6 +158,7 @@ export const PERMISSION_DEPENDENCIES: Partial<Record<Permission, Permission[]>> 
   'cloud_sync.manage': ['secrets.read_metadata'],
   'cloud_sync.trigger': ['secrets.read_metadata'],
   'trusted_ips.manage': ['secrets.read_metadata'],
+  'kms.manage': ['kms.use'],
 };
 
 const ORDER = new Map<Permission, number>(PERMISSIONS.map((p, i) => [p, i]));

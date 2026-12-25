@@ -150,6 +150,34 @@ import {
   workspaceAcceptInviteCommand,
 } from './commands/workspace.js';
 import {
+  encryptionCheckCommand,
+  encryptionDisableCommand,
+  encryptionEnableCommand,
+  encryptionLogCommand,
+  encryptionRotateCommand,
+  encryptionSetupCommand,
+  encryptionStatusCommand,
+  encryptionVerifyCommand,
+  type KeyOptions,
+} from './commands/encryption.js';
+import { KMS_KEY_TYPES } from './shared/index.js';
+import {
+  kmsCancelDeletionCommand,
+  kmsCreateCommand,
+  kmsDataKeyCommand,
+  kmsDecryptCommand,
+  kmsDeleteCommand,
+  kmsEncryptCommand,
+  kmsListCommand,
+  kmsRewrapCommand,
+  kmsRotateCommand,
+  kmsShowCommand,
+  kmsSignCommand,
+  kmsUpdateCommand,
+  kmsUsageCommand,
+  kmsVerifyCommand,
+} from './commands/kms.js';
+import {
   rolesListCommand,
   rolesShowCommand,
   rolesPermissionsCommand,
@@ -1001,7 +1029,7 @@ env
 
 const workspace = program
   .command('workspace')
-  .description('Manage workspace members and invites');
+  .description('Manage workspace members, invites and the encryption key');
 workspace
   .command('invite')
   .argument('<email>')
@@ -1043,6 +1071,55 @@ workspace
       ) => workspaceSetRoleCommand(email, role, opts)
     )
   );
+const encryption = workspace
+  .command('encryption')
+  .description("The workspace's encryption key, and using your own (owners only)");
+encryption
+  .command('status')
+  .option('--json')
+  .description('Show which key protects the workspace')
+  .action(wrap(encryptionStatusCommand));
+encryption
+  .command('setup')
+  .option('--json')
+  .description('Show what your AWS, Google Cloud, Azure, Vault, endpoint or key manager must trust')
+  .action(wrap(encryptionSetupCommand));
+const keyOptions = (cmd: Command) =>
+  cmd
+    .requiredOption('--provider <provider>', 'aws | gcp | azure | vault | https | kmip')
+    .requiredOption('--key <id>', 'key ARN, resource name, URL or identifier')
+    .option(
+      '--set <name=value>',
+      'aws: roleArn; gcp: workloadIdentityProvider; azure: tenantId, clientId; vault: address, role, transitMount, authMount, namespace, caCert; https: caCert; kmip: host, port, caCert, clientCert. Use name=@file for certificates (repeatable)',
+      (val: string, prev: string[]) => [...prev, val],
+      [] as string[]
+    );
+keyOptions(encryption.command('verify'))
+  .description('Test a key without changing anything')
+  .action(wrap((opts: KeyOptions) => encryptionVerifyCommand(opts)));
+keyOptions(encryption.command('enable'))
+  .option('--acknowledge-key-loss', "confirm that a deleted key can't be recovered")
+  .description('Encrypt the workspace with your key, or switch to another key (Enterprise plan)')
+  .action(wrap((opts: KeyOptions & { acknowledgeKeyLoss?: boolean }) => encryptionEnableCommand(opts)));
+encryption
+  .command('disable')
+  .option('--yes')
+  .description('Go back to a key managed by Vaultic')
+  .action(wrap(encryptionDisableCommand));
+encryption
+  .command('check')
+  .description('Check now whether Vaultic can use your key')
+  .action(wrap(encryptionCheckCommand));
+encryption
+  .command('rotate')
+  .description('Replace the workspace key and encrypt every value again (Enterprise plan)')
+  .action(wrap(encryptionRotateCommand));
+encryption
+  .command('log')
+  .option('--limit <n>', 'number of entries', '50')
+  .option('--json')
+  .description('Every call Vaultic made to your key in the last 90 days')
+  .action(wrap(encryptionLogCommand));
 const roles = workspace
   .command('roles')
   .description('Custom roles: named permission sets (docs/feature/08-custom-roles.md)');
@@ -1186,6 +1263,70 @@ accessPolicy
   .action(wrap(accessPolicySetCommand));
 accessPolicy.command('delete').argument('<policyId>').action(wrap(accessPolicyDeleteCommand));
 
+const collect = (value: string, previous: string[]) => [...previous, value];
+
+const kms = program
+  .command('kms')
+  .description("Keys that encrypt and sign your applications' data");
+kms.command('list').option('--json').description('List keys').action(wrap(kmsListCommand));
+kms
+  .command('create')
+  .argument('<key>', 'lower-case letters, digits and "-"')
+  .option('--type <type>', KMS_KEY_TYPES.join(' | '), 'aes-256-gcm')
+  .option('--description <text>')
+  .option('--rotate-every <days>', 'make a new version automatically')
+  .option('--log-uses', 'write every use to the audit log')
+  .option('--json')
+  .description('Create a key')
+  .action(wrap(kmsCreateCommand));
+kms.command('show').argument('<key>').option('--json').description("Show a key's versions and public keys").action(wrap(kmsShowCommand));
+kms
+  .command('update')
+  .argument('<key>')
+  .option('--description <text>')
+  .option('--rotate-every <days>', 'days, or "never"')
+  .option('--log-uses <on|off>')
+  .option('--min-version <n>', 'older versions no longer decrypt or verify')
+  .option('--json')
+  .description("Change a key's settings")
+  .action(wrap(kmsUpdateCommand));
+kms.command('enable').argument('<key>').action(wrap((key: string) => kmsUpdateCommand(key, { enabled: true })));
+kms.command('disable').argument('<key>').action(wrap((key: string) => kmsUpdateCommand(key, { enabled: false })));
+kms.command('rotate').argument('<key>').option('--json').description('Add a version; older ones keep decrypting and verifying').action(wrap(kmsRotateCommand));
+kms
+  .command('delete')
+  .argument('<key>')
+  .option('--days <n>', 'wait this long before destroying the key, 7 to 30', '30')
+  .option('--yes', 'confirm')
+  .description('Stop the key now and destroy it after a wait')
+  .action(wrap(kmsDeleteCommand));
+kms.command('cancel-deletion').argument('<key>').action(wrap(kmsCancelDeletionCommand));
+kms.command('usage').argument('<key>').option('--days <n>', '1 to 90', '7').option('--json').description('Who used the key, per hour').action(wrap(kmsUsageCommand));
+
+const kmsIo = (cmd: Command) =>
+  cmd
+    .argument('<key>')
+    .option('--in <file>', 'read from a file instead of stdin')
+    .option('--out <file>', 'write to a file instead of stdout');
+const kmsContext = (cmd: Command) => cmd.option('--context <name=value>', 'must be the same on decrypt (repeatable)', collect, [] as string[]);
+kmsContext(kmsIo(kms.command('encrypt'))).description('Encrypt up to 64 KiB').action(wrap(kmsEncryptCommand));
+kmsContext(kmsIo(kms.command('decrypt'))).description('Decrypt what `encrypt` or `data-key` returned').action(wrap(kmsDecryptCommand));
+kmsContext(kmsIo(kms.command('rewrap'))).description('Move a ciphertext to the newest key version').action(wrap(kmsRewrapCommand));
+kmsContext(kms.command('data-key').argument('<key>')).description('Get a new 256-bit key, in the clear and encrypted, as JSON').action(wrap(kmsDataKeyCommand));
+kmsIo(kms.command('sign'))
+  .option('--algorithm <name>', 'HS256 | EdDSA | ES256 | PS256 | RS256')
+  .description('Sign up to 64 KiB; prints the signature as base64')
+  .action(wrap(kmsSignCommand));
+kms
+  .command('verify')
+  .argument('<key>')
+  .requiredOption('--signature <base64>')
+  .option('--in <file>', 'read the message from a file instead of stdin')
+  .option('--algorithm <name>')
+  .option('--key-version <n>', 'the version that signed (default: try all)')
+  .description('Check a signature; exits 1 when it is not valid')
+  .action(wrap(kmsVerifyCommand));
+
 const tokens = program.command('tokens').description('Manage service tokens');
 tokens
   .command('create')
@@ -1194,6 +1335,8 @@ tokens
   .option('--path <folder>', 'with --env: only this folder and everything below it (Team plan)')
   .option('--read-only', 'read-only token (default is read/write)')
   .option('--expires <days>', 'e.g. "90d"')
+  .option('--kms <key:operation>', 'let the token use a KMS key, e.g. "orders:encrypt" or "orders:*" (repeatable). No access to secrets unless you add --secrets', collect, [] as string[])
+  .option('--secrets', 'with --kms: also give access to the project\'s secrets')
   .action(wrap(tokensCreateCommand));
 tokens.command('list').action(wrap(tokensListCommand));
 tokens

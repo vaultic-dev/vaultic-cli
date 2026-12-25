@@ -39,6 +39,9 @@ export interface PlanEntitlements {
   /** docs/feature/09-audit-log-streaming.md — audit log streams per workspace. Only checked when
    *  creating a stream (the `auditStreaming` feature flag is checked first). `null` = unlimited. */
   maxAuditStreams: number | null;
+  /** docs/feature/21-kms.md — KMS keys per workspace, not counting deleted ones. Only checked when
+   *  creating a key; existing keys keep working after a downgrade. `null` = unlimited, 0 = none. */
+  maxKmsKeys: number | null;
   features: {
     secretRotation: boolean;
     changeRequests: boolean;
@@ -99,6 +102,10 @@ export interface PlanEntitlements {
      *  grant, service token or workload trust rule. Folders themselves work on every plan, and
      *  existing folder scopes stay enforced after a downgrade. */
     folderPermissions: boolean;
+    /** Per-workspace BYOK (docs/feature/15-per-workspace-byok.md) — gates turning it on or
+     *  switching to another key. A workspace that already uses its own key keeps it after a
+     *  downgrade, and can always go back to a Vaultic-managed key. */
+    byok: boolean;
   };
 }
 
@@ -132,6 +139,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     auditRetentionDays: 30,
     environmentHistoryDays: 7,
     maxAuditStreams: 0,
+    maxKmsKeys: 0,
     features: {
       secretRotation: false,
       changeRequests: false,
@@ -151,6 +159,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       auditStreaming: false,
       offlineCachePolicy: false,
       folderPermissions: false,
+      byok: false,
     },
   },
   TEAM: {
@@ -161,6 +170,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     auditRetentionDays: 90,
     environmentHistoryDays: null,
     maxAuditStreams: 5,
+    maxKmsKeys: 20,
     features: {
       secretRotation: true,
       changeRequests: true,
@@ -180,6 +190,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       auditStreaming: true,
       offlineCachePolicy: true,
       folderPermissions: true,
+      byok: false,
     },
   },
   ENTERPRISE: {
@@ -190,6 +201,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
     auditRetentionDays: 365,
     environmentHistoryDays: null,
     maxAuditStreams: null,
+    maxKmsKeys: null,
     features: {
       secretRotation: true,
       changeRequests: true,
@@ -209,6 +221,7 @@ export const ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
       auditStreaming: true,
       offlineCachePolicy: true,
       folderPermissions: true,
+      byok: true,
     },
   },
 };
