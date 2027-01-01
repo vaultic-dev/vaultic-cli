@@ -42,6 +42,7 @@ import { EnvironmentSource, type OfflineOptions } from '../lib/environment-sourc
 import { secretLifecycleStatus } from '../lib/secret-lifecycle.js';
 import { getRotationPlugin } from '../rotation/index.js';
 import { resolveOptionValues } from './rotation.js';
+import { assertNoGeneratorFlags, buildGeneratorSpec, rotationGenerate, type GeneratorFlags } from './generate.js';
 import { renderTemplate } from '../lib/template.js';
 
 function readStdin(): Promise<string> {
@@ -130,7 +131,7 @@ function parseVisibility(raw: string): SecretVisibility {
  *  set`'s --expires-in/--expires-at/--remind-every/--clear-expiry/--clear-remind/--visibility
  *  flags. Returns undefined when none of those flags were passed, so callers can tell "no
  *  metadata change" apart from "clear everything". */
-function buildExpiryMetadata(opts: {
+export function buildExpiryMetadata(opts: {
   expiresIn?: string;
   expiresAt?: string;
   remindEvery?: string;
@@ -369,7 +370,9 @@ async function confirmBlastRadius(
   return !!proceed;
 }
 
-export interface SecretsRotateOptions {
+export interface SecretsRotateOptions extends GeneratorFlags {
+  /** `--generate [kind]`: true without a kind */
+  generate?: string | true;
   env?: string;
   path?: string;
   fromFile?: string;
@@ -419,6 +422,11 @@ export async function secretsRotateCommand(
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
   const ref = secretRef(cfg, env, key, opts.path);
+  if (!opts.generate) assertNoGeneratorFlags(opts);
+  else if (value !== undefined || opts.fromFile || opts.provider) {
+    throw new Error("Don't combine --generate with a value, --from-file or --provider.");
+  }
+  const generate = opts.generate && rotationGenerate(opts.generate, opts);
 
   // Before anything else — including a `--provider` plugin, which can itself mutate the target
   // system's credentials — so a declined confirmation never lets a side effect through first.
@@ -454,19 +462,20 @@ export async function secretsRotateCommand(
     resolvedValue = await readStdin();
   }
 
-  if (resolvedValue === undefined) {
+  if (resolvedValue === undefined && !generate) {
     throw new Error(
-      "Provide a new value, use --from-file <path>, --provider <name>, or pass '-' to read from stdin."
+      "Provide a new value, use --generate, --from-file <path>, --provider <name>, or pass '-' to read from stdin."
     );
   }
 
-  const secret = await api.post<SecretSummary>(
+  const secret = await api.post<SecretSummary & Partial<{ warnings: string[] }>>(
     ref.url('/rotate'),
     {
-      value: resolvedValue,
+      ...(generate ? { generate } : { value: resolvedValue }),
       graceWindow: opts.grace,
     }
   );
+  printPolicyWarnings(secret.warnings);
   console.log(
     `Rotated ${ref.name} in ${env} (now v${secret.version}). ` +
       (opts.grace
@@ -545,7 +554,9 @@ export async function secretsRetireCommand(
   );
 }
 
-export interface SecretsSetOptions {
+export interface SecretsSetOptions extends GeneratorFlags {
+  /** `--generate [kind]`: true without a kind */
+  generate?: string | true;
   env?: string;
   path?: string;
   fromFile?: string;
@@ -570,6 +581,11 @@ export async function secretsSetCommand(
   const env = resolveEnvironment(opts.env);
   const api = new ApiClient();
   const ref = secretRef(cfg, env, key, opts.path);
+  if (!opts.generate) assertNoGeneratorFlags(opts);
+  else if (value !== undefined || opts.fromFile) {
+    throw new Error("Don't combine --generate with a value or --from-file.");
+  }
+  const generate = opts.generate && buildGeneratorSpec(opts.generate, opts);
 
   let resolvedValue = value;
   if (opts.fromFile) {
@@ -581,7 +597,7 @@ export async function secretsSetCommand(
 
   const metadata = buildExpiryMetadata(opts);
 
-  if (resolvedValue === undefined && !metadata) {
+  if (resolvedValue === undefined && !metadata && !generate) {
     if (process.stdin.isTTY) {
       resolvedValue = await readInteractiveValue();
     } else {
@@ -597,7 +613,7 @@ export async function secretsSetCommand(
     }
   }
 
-  if (resolvedValue === undefined) {
+  if (resolvedValue === undefined && !generate) {
     if (!metadata) {
       throw new Error(
         "Provide a value, use --from-file <path>, pass '-' to read from stdin, or set " +
@@ -615,7 +631,11 @@ export async function secretsSetCommand(
 
   const secret = await api.post<
     SecretSummary & Partial<{ proposalId: string; status: 'pending'; warnings: string[] }>
-  >(`${envBase(cfg, env)}/secrets${query({ path: ref.path })}`, { key: ref.key, value: resolvedValue, ...metadata });
+  >(`${envBase(cfg, env)}/secrets${query({ path: ref.path })}`, {
+    key: ref.key,
+    ...(generate ? { generate } : { value: resolvedValue }),
+    ...metadata,
+  });
   // The server folds keys to UPPER_SNAKE_CASE (SecretKeySchema) before storing them, so echo the
   // normalized form when it differs from what was typed rather than silently using it underneath.
   const normalizedNote =
@@ -629,7 +649,7 @@ export async function secretsSetCommand(
     return;
   }
   console.log(
-    `Set ${name}${normalizedNote} in ${env} (v${secret.version})${describeMetadata(secret)}`
+    `${generate ? 'Generated' : 'Set'} ${name}${normalizedNote} in ${env} (v${secret.version})${describeMetadata(secret)}`
   );
   printPolicyWarnings(secret.warnings);
 }

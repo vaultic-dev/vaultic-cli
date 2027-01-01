@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Per-workspace BYOK (docs/feature/15-per-workspace-byok.md): the workspace's key-encryption key
+// Per-workspace BYOK (docs/features/Implemented/15-per-workspace-byok.md): the workspace's key-encryption key
 // is wrapped by a key the customer controls.
 
 export const WorkspaceEncryptionStatusSchema = z.enum([

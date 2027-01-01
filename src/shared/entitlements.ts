@@ -102,7 +102,7 @@ export interface PlanEntitlements {
      *  grant, service token or workload trust rule. Folders themselves work on every plan, and
      *  existing folder scopes stay enforced after a downgrade. */
     folderPermissions: boolean;
-    /** Per-workspace BYOK (docs/feature/15-per-workspace-byok.md) — gates turning it on or
+    /** Per-workspace BYOK (docs/features/Implemented/15-per-workspace-byok.md) — gates turning it on or
      *  switching to another key. A workspace that already uses its own key keeps it after a
      *  downgrade, and can always go back to a Vaultic-managed key. */
     byok: boolean;
