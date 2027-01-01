@@ -5,6 +5,8 @@ export * from './permissions.js';
 export * from './audit-streams.js';
 export * from './rotation-configs.js';
 export * from './secret-folders.js';
+export * from './generator.js';
+import { GeneratorSpecSchema, KEYPAIR_ALGORITHMS, KEYPAIR_FORMATS } from './generator.js';
 import { ROOT_FOLDER, SecretFolderPathSchema } from './secret-folders.js';
 import { PlanIdSchema } from './entitlements.js';
 export * from './cloud-sync.js';
@@ -399,6 +401,9 @@ export const SecretSummarySchema = z.object({
   type: SecretTypeSchema.default('STRING'),
   /** When true, a validation failure blocks the write (422) instead of just warning. */
   enforceValidation: z.boolean().default(false),
+  /** the rules last used to generate this secret's value, null when it never was; absent for a
+   *  restricted secret (the rules give away the length) */
+  generatorSpec: GeneratorSpecSchema.nullable().optional(),
   /** true when this secret has at least one unresolved validation warning (persisted at the
    *  last write that produced one) — backs the row's warning badge without a second round-trip
    *  per row. Only populated by the list endpoint, same posture as `commentCount`. */
@@ -468,6 +473,8 @@ export const SecretVersionSchema = z.object({
     'delete',
     'rotate',
   ]),
+  /** true when Vaultic generated this version's value */
+  generated: z.boolean().optional(),
 });
 export type SecretVersion = z.infer<typeof SecretVersionSchema>;
 
@@ -503,12 +510,20 @@ export const WORKSPACE_INVITE_RETENTION_DAYS = 30;
 
 // ---------- Rotation ----------
 
-export const RotateSecretRequestSchema = z.object({
-  value: z.string(),
-  /** e.g. "1h", "30m", "2d" — how long the pre-rotation value stays fetchable via
-   *  `secrets get KEY --previous`. Omit for no time limit. */
-  graceWindow: z.string().optional(),
-});
+const hasOneValueSource = (body: { value?: string; generate?: unknown }) =>
+  (body.value === undefined) !== (body.generate === undefined);
+const ONE_VALUE_SOURCE = { message: 'Provide either "value" or "generate"' };
+
+export const RotateSecretRequestSchema = z
+  .object({
+    value: z.string().optional(),
+    /** have the server generate the new value; `true` reuses the rules stored on the secret */
+    generate: z.union([z.literal(true), GeneratorSpecSchema]).optional(),
+    /** e.g. "1h", "30m", "2d" — how long the pre-rotation value stays fetchable via
+     *  `secrets get KEY --previous`. Omit for no time limit. */
+    graceWindow: z.string().optional(),
+  })
+  .refine(hasOneValueSource, ONE_VALUE_SOURCE);
 export type RotateSecretRequest = z.infer<typeof RotateSecretRequestSchema>;
 
 /**
@@ -990,7 +1005,9 @@ export type PromoteEnvironmentResult = z.infer<
 >;
 
 export const SetSecretRequestSchema = z.object({
-  value: z.string(),
+  value: z.string().optional(),
+  /** have the server generate the value: nobody sees it, and the rules are kept on the secret */
+  generate: GeneratorSpecSchema.optional(),
   typeHint: SecretTypeHintSchema.optional(),
   /** omit to leave unchanged (defaults to STRING on create) — see docs/features/secret-value-validators.md. */
   type: SecretTypeSchema.optional(),
@@ -1016,8 +1033,29 @@ export const SetSecretRequestSchema = z.object({
    *  less-restrictive tier (see docs/features/secret-visibility.md) — UpdateSecretMetadataRequest
    *  below rejects that transition. */
   visibility: SecretVisibilitySchema.optional(),
-});
+}).refine(hasOneValueSource, ONE_VALUE_SOURCE);
 export type SetSecretRequest = z.infer<typeof SetSecretRequestSchema>;
+
+/** `POST .../secrets/generate-keypair`: writes both halves as two secrets, or neither. */
+export const GenerateKeypairRequestSchema = z
+  .object({
+    privateKey: SecretKeySchema,
+    publicKey: SecretKeySchema,
+    algorithm: z.enum(KEYPAIR_ALGORITHMS).default('ed25519'),
+    format: z.enum(KEYPAIR_FORMATS).default('pem'),
+    /** replace both existing secrets (the previous pair stays fetchable, like any rotation) */
+    rotate: z.boolean().default(false),
+    graceWindow: z.string().optional(),
+    /** visibility of the private key, "masked" when omitted. The public key is "unmasked". */
+    visibility: SecretVisibilitySchema.optional(),
+    publicVisibility: SecretVisibilitySchema.optional(),
+    /** set on both secrets; omitted ones keep what an existing secret has */
+    expiresAt: z.string().datetime().optional(),
+    rotationReminderIntervalDays: z.number().int().positive().optional(),
+    tags: SecretTagsSchema.optional(),
+  })
+  .refine((b) => b.privateKey !== b.publicKey, { path: ['publicKey'], message: 'Must differ from the private key' });
+export type GenerateKeypairRequest = z.input<typeof GenerateKeypairRequestSchema>;
 
 /** Metadata-only update — same expiresAt/rotationReminderIntervalDays/tags semantics as
  *  SetSecretRequestSchema, but doesn't touch the secret's value or create a new version.

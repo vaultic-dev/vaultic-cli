@@ -160,7 +160,8 @@ import {
   encryptionVerifyCommand,
   type KeyOptions,
 } from './commands/encryption.js';
-import { KMS_KEY_TYPES } from './shared/index.js';
+import { GENERATOR_KINDS, generateCommand, secretsKeypairCommand } from './commands/generate.js';
+import { KEYPAIR_ALGORITHMS, KEYPAIR_FORMATS, KMS_KEY_TYPES } from './shared/index.js';
 import {
   kmsCancelDeletionCommand,
   kmsCreateCommand,
@@ -522,6 +523,24 @@ program
   .option(...FLATTEN_FLAG)
   .action(wrap(syncCommand));
 
+const KINDS = GENERATOR_KINDS.join(', ');
+const GENERATE_FLAG = ['--generate [kind]', `have the server generate the value, without showing it: ${KINDS} (default: password)`] as const;
+const REGENERATE_FLAG = ['--generate [kind]', `have the server generate the new value: ${KINDS} (default: same rules as last time)`] as const;
+const LENGTH_FLAG = ['--length <n>', 'with --generate password or alnum: number of characters (default 32)'] as const;
+const BYTES_FLAG = ['--bytes <n>', 'with --generate hex, base64 or base64url: number of random bytes (default 32)'] as const;
+const EXCLUDE_FLAG = ['--exclude <chars>', 'with --generate password: characters never to use, e.g. "O0Il1"'] as const;
+const NO_SYMBOLS_FLAG = ['--no-symbols', 'with --generate password: letters and digits only'] as const;
+
+program
+  .command('generate')
+  .description('Print a random value made on this machine; nothing is stored or sent')
+  .argument('[kind]', KINDS, 'password')
+  .option('--length <n>', 'password, alnum: number of characters (default 32)')
+  .option('--bytes <n>', 'hex, base64, base64url: number of random bytes (default 32)')
+  .option('--exclude <chars>', 'password: characters never to use, e.g. "O0Il1"')
+  .option('--no-symbols', 'password: letters and digits only')
+  .action(wrap(generateCommand));
+
 const secrets = program.command('secrets').description('Manage secrets');
 secrets
   .command('list')
@@ -554,6 +573,11 @@ secrets
   .option('-e, --env <environment>')
   .option(...PATH_FLAG)
   .option('--from-file <path>', 'read the value from a file')
+  .option(...GENERATE_FLAG)
+  .option(...LENGTH_FLAG)
+  .option(...BYTES_FLAG)
+  .option(...EXCLUDE_FLAG)
+  .option(...NO_SYMBOLS_FLAG)
   .option(
     '--expires-in <duration>',
     'set an expiry relative to now, e.g. "90d", "12h"'
@@ -625,6 +649,11 @@ secrets
   .option('-e, --env <environment>')
   .option(...PATH_FLAG)
   .option('--from-file <path>', 'read the new value from a file')
+  .option(...REGENERATE_FLAG)
+  .option(...LENGTH_FLAG)
+  .option(...BYTES_FLAG)
+  .option(...EXCLUDE_FLAG)
+  .option(...NO_SYMBOLS_FLAG)
   .option(
     '--grace <duration>',
     'how long the previous value stays fetchable, e.g. "1h", "30m" (omit for no limit)'
@@ -658,6 +687,24 @@ secrets
   )
   .option('--yes', 'skip the blast-radius confirmation prompt (for CI)')
   .action(wrap(secretsRotateCommand));
+
+secrets
+  .command('keypair')
+  .description('Generate a key pair on the server and store it as two secrets; prints the public key')
+  .argument('<privateKey>', 'key to store the private key under')
+  .argument('<publicKey>', 'key to store the public key under')
+  .option('-e, --env <environment>')
+  .option(...PATH_FLAG)
+  .option('--algorithm <name>', KEYPAIR_ALGORITHMS.join(' | '), 'ed25519')
+  .option('--format <format>', KEYPAIR_FORMATS.join(' | '), 'pem')
+  .option('--rotate', 'replace both existing secrets; the previous pair stays fetchable with --previous')
+  .option('--grace <duration>', 'with --rotate: how long the previous pair stays fetchable, e.g. "1h"')
+  .option('--visibility <tier>', 'of the private key: masked (default) | unmasked | restricted')
+  .option('--expires-in <duration>', 'set an expiry relative to now, e.g. "90d"')
+  .option('--expires-at <date>', 'set an absolute expiry date')
+  .option('--remind-every <duration>', 'set a rotation-reminder cadence, e.g. "30d"')
+  .option('--tag <tag>', 'tag both secrets (repeatable)', (t: string, all: string[]) => [...all, t], [] as string[])
+  .action(wrap(secretsKeypairCommand));
 
 secrets
   .command('retire')

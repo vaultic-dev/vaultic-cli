@@ -27,6 +27,7 @@ vaultic init                       # interactive: pick/create workspace -> proje
                                     # writes .vaultic.yaml in the current directory
 
 vaultic secrets set FOO bar        # stored encrypted server-side, versioned
+vaultic secrets set TOKEN --generate   # random value made on the server, never shown
 vaultic secrets list               # masked by default
 vaultic secrets list --reveal      # explicit reveal, audited separately from list/read
 
